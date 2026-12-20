@@ -23,6 +23,20 @@ class LightScanCsvTest {
     }
 
     @Test
+    fun `source-only mode omits per-block rows but keeps source and chunk summaries`() {
+        val result = LightScanCsv.scan("world", 0, 0, 123, ScanBounds(0, 0, 0, 1, 0, 0),
+            { x, _, _ ->
+                if (x == 0) LightScanCsv.State("TORCH", "minecraft:torch", 14, 14, 15)
+                else LightScanCsv.State(null, null, 0, 14, 15)
+            }, { false }, false)
+        assertEquals("", result.lightingCsv())
+        assertEquals(1, result.sources())
+        assertTrue(result.sourcesCsv().contains("\"TORCH\",\"minecraft:torch\",14,14,15"))
+        assertEquals("\"world\",0,0,7.5,7.5,0,1,0,0,0,0,2,1,14,14,123",
+            result.chunkCsv().trim().split(',').take(16).joinToString(","))
+    }
+
+    @Test
     fun `negative coordinates clipped at chunk and inclusive height preserve source states`() {
         val calls = mutableListOf<Triple<Int, Int, Int>>()
         val result = LightScanCsv.scan("world", -1, -1, 123, ScanBounds(-17, -64, -2, -1, -63, -1),

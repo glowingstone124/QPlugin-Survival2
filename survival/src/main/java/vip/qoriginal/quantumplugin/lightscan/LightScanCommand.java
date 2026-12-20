@@ -38,6 +38,7 @@ import java.util.logging.Level;
 /** One job at a time, bounded chunk-load batches; all world access stays on the server thread. */
 public final class LightScanCommand implements TabExecutor, AutoCloseable {
     private static final String PERMISSION = "quantum.lightscan";
+    private static final String LIGHTING_FLAG = "--lighting";
     private static final int SNAPSHOT_BATCH_SIZE = 8;
     private final JavaPlugin plugin;
     private final LightScanWorker worker = new LightScanWorker();
@@ -80,21 +81,23 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
     private void start(CommandSender sender, String[] args) {
         if (closed) throw new IllegalArgumentException("扫描服务已关闭。");
         if (job != null && job.running()) throw new IllegalArgumentException("已有扫描任务，请先查询 status 或 cancel。");
-        if (args.length != 2 && args.length != 6 && args.length != 8) {
+        boolean includeLighting = args.length > 2 && args[args.length - 1].equalsIgnoreCase(LIGHTING_FLAG);
+        int scanArgumentCount = includeLighting ? args.length - 1 : args.length;
+        if (scanArgumentCount != 2 && scanArgumentCount != 6 && scanArgumentCount != 8) {
             help(sender);
             return;
         }
         World world = plugin.getServer().getWorld(args[1]);
         if (world == null) throw new IllegalArgumentException("找不到已加载的世界: " + args[1]);
         ScanBounds bounds = null;
-        if (args.length >= 6) {
+        if (scanArgumentCount >= 6) {
             try {
                 int x1 = Integer.parseInt(args[2]);
                 int z1 = Integer.parseInt(args[3]);
                 int x2 = Integer.parseInt(args[4]);
                 int z2 = Integer.parseInt(args[5]);
-                int minY = args.length == 8 ? Integer.parseInt(args[6]) : world.getMinHeight();
-                int maxY = args.length == 8 ? Integer.parseInt(args[7]) : world.getMaxHeight() - 1;
+                int minY = scanArgumentCount == 8 ? Integer.parseInt(args[6]) : world.getMinHeight();
+                int maxY = scanArgumentCount == 8 ? Integer.parseInt(args[7]) : world.getMaxHeight() - 1;
                 if (minY < world.getMinHeight() || maxY >= world.getMaxHeight()) {
                     throw new IllegalArgumentException("Y 范围必须在 " + world.getMinHeight() + " 到 " + (world.getMaxHeight() - 1) + " 内。");
                 }
@@ -112,10 +115,12 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
             default -> "";
         };
         Path worldFolder = world.getWorldFolder().toPath();
-        Job next = new Job(world, sender, bounds, loaded, worldFolder, dimension);
+        Job next = new Job(world, sender, bounds, loaded, worldFolder, dimension, includeLighting);
         job = next;
         worker.execute(() -> run(next));
-        CommandMessages.info(sender, "开始扫描世界 " + next.worldName + " 的光源和空间亮度；完成后同时生成最长边不超过 8K 的 sources.png。/lightscan status 查询进度。只读取已保存/已加载区块，不生成新地形。逐方块亮度数据量较大。");
+        String exportMode = includeLighting ? "已启用逐方块亮度 CSV" : "默认仅导出光源与区块汇总（需要逐方块 CSV 时追加 --lighting）";
+        CommandMessages.info(sender, "开始扫描世界 " + next.worldName + " 的光源统计；" + exportMode
+                + "。完成后生成最长边不超过 8K 的 sources.png。/lightscan status 查询进度。只读取已保存/已加载区块，不生成新地形。");
     }
 
     private void run(Job current) {
@@ -139,10 +144,11 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
             current.state = "scanning";
             try (var sources = LightScanCsv.openGzip(current.output.resolve("sources.csv.gz"));
                  var summary = Files.newBufferedWriter(current.output.resolve("chunks.csv"), StandardCharsets.UTF_8);
-                 var lighting = LightScanCsv.openLighting(current.output.resolve("lighting.csv.gz"))) {
+                 var lighting = current.includeLighting
+                         ? LightScanCsv.openLighting(current.output.resolve("lighting.csv.gz")) : null) {
                 sources.write(LightScanCsv.SOURCES_HEADER);
                 summary.write(LightScanCsv.CHUNKS_HEADER);
-                lighting.write(LightScanCsv.LIGHTING_HEADER);
+                if (lighting != null) lighting.write(LightScanCsv.LIGHTING_HEADER);
                 var positions = chunks.iterator();
                 while (positions.hasNext()) {
                     checkCancelled(current);
@@ -277,8 +283,8 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
                         variants[lightIndex] = cached;
                     }
                     return cached;
-                }, () -> current.cancelled || closed || Thread.currentThread().isInterrupted(), sources, lighting,
-                current.sourceMap::add);
+                }, () -> current.cancelled || closed || Thread.currentThread().isInterrupted(), current.includeLighting,
+                sources, lighting, current.sourceMap::add);
     }
 
     private List<CompletableFuture<ChunkSnapshot>> snapshots(Job current,
@@ -338,7 +344,7 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
     private void writeMetadata(Job current, String state, Instant finished) throws IOException {
         worker.requireWorkerThread();
         Map<String, Object> meta = new LinkedHashMap<>();
-        meta.put("schema_version", 3);
+        meta.put("schema_version", 4);
         meta.put("status", state);
         meta.put("complete", state.equals("completed") && current.skipped == 0);
         meta.put("world", current.worldName);
@@ -351,10 +357,13 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
         meta.put("scanned_chunks", current.scanned);
         meta.put("skipped_chunks", current.skipped);
         meta.put("source_count", current.sources);
+        meta.put("output_mode", current.includeLighting ? "sources_and_lighting" : "sources_only");
         meta.put("sources_csv", "sources.csv.gz");
-        meta.put("lighting_csv", "lighting.csv.gz");
+        meta.put("lighting_csv", current.includeLighting ? "lighting.csv.gz" : null);
         meta.put("source_definition", "BlockData.getLightEmission() > 0; includes natural and artificial block sources; excludes skylight and entity/dynamic lighting");
-        meta.put("lighting_definition", "Every block position including air and zero light; stored propagated block light and raw skylight, both 0-15. max_stored_light=max(block_light,sky_light), without time/weather skylight darkening.");
+        meta.put("lighting_definition", current.includeLighting
+                ? "Every block position including air and zero light; stored propagated block light and raw skylight, both 0-15. max_stored_light=max(block_light,sky_light), without time/weather skylight darkening."
+                : null);
         meta.put("source_map", current.sourceMapMetadata);
         Instant measuredUntil = finished == null ? Instant.now() : finished;
         long elapsedMillis = Math.max(0, Duration.between(current.started, measuredUntil).toMillis());
@@ -383,16 +392,24 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
     }
 
     private void help(CommandSender sender) {
-        CommandMessages.info(sender, "/lightscan scan <世界> [x1 z1 x2 z2 [minY maxY]]");
-        CommandMessages.info(sender, "/lightscan status | cancel；导出到插件目录 light-scans/，含光源 CSV.gz/PNG、空间亮度 CSV.gz、区块热力图数据和材质统计。");
+        CommandMessages.info(sender, "/lightscan scan <世界> [x1 z1 x2 z2 [minY maxY]] [--lighting]");
+        CommandMessages.info(sender, "/lightscan status | cancel；默认导出 sources.csv.gz、sources.png、chunks.csv、materials.csv。追加 --lighting 才导出逐方块 lighting.csv.gz。");
     }
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (!sender.hasPermission(PERMISSION)) return List.of();
-        List<String> options = args.length == 1 ? List.of("scan", "status", "cancel")
-                : args.length == 2 && args[0].equalsIgnoreCase("scan")
-                ? plugin.getServer().getWorlds().stream().map(World::getName).toList() : List.of();
+        List<String> options;
+        if (args.length == 1) {
+            options = List.of("scan", "status", "cancel");
+        } else if (args.length == 2 && args[0].equalsIgnoreCase("scan")) {
+            options = plugin.getServer().getWorlds().stream().map(World::getName).toList();
+        } else if (args.length >= 3 && args[0].equalsIgnoreCase("scan")
+                && args[args.length - 1].startsWith("--")) {
+            options = List.of(LIGHTING_FLAG);
+        } else {
+            options = List.of();
+        }
         String prefix = args[args.length - 1].toLowerCase(Locale.ROOT);
         return options.stream().filter(value -> value.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
     }
@@ -414,6 +431,7 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
         final List<RegionChunkIndex.Position> loaded;
         final Path worldFolder;
         final String dimension;
+        final boolean includeLighting;
         final Instant started = Instant.now();
         final Map<String, LightScanCsv.Totals> materials = new HashMap<>();
         volatile boolean cancelled;
@@ -433,7 +451,7 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
         volatile String error;
 
         Job(World world, CommandSender sender, ScanBounds bounds, List<RegionChunkIndex.Position> loaded,
-            Path worldFolder, String dimension) {
+            Path worldFolder, String dimension, boolean includeLighting) {
             this.world = world;
             this.worldId = world.getUID();
             this.worldName = world.getName();
@@ -444,6 +462,7 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
             this.loaded = loaded;
             this.worldFolder = worldFolder;
             this.dimension = dimension;
+            this.includeLighting = includeLighting;
         }
 
         boolean running() {
@@ -469,7 +488,8 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
                 default -> "失败（导出不完整）";
             };
             return worldName + "：" + status + "，区块 " + scanned + "/" + total + "，跳过 " + skipped
-                    + "，光源 " + sources + (output == null ? "" : "，目录 " + output)
+                    + "，光源 " + sources + (includeLighting ? "，含逐方块亮度" : "，仅光源/区块汇总")
+                    + (output == null ? "" : "，目录 " + output)
                     + (error == null ? "" : "，错误 " + error);
         }
     }

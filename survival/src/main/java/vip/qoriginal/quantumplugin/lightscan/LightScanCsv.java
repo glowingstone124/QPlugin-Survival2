@@ -48,13 +48,18 @@ public final class LightScanCsv {
 
     public static Result scan(String world, int chunkX, int chunkZ, long captureTime, ScanBounds bounds,
                               Volume volume, BooleanSupplier cancelled) {
+        return scan(world, chunkX, chunkZ, captureTime, bounds, volume, cancelled, true);
+    }
+
+    public static Result scan(String world, int chunkX, int chunkZ, long captureTime, ScanBounds bounds,
+                              Volume volume, BooleanSupplier cancelled, boolean includeLighting) {
         var sources = new StringWriter();
-        var lighting = new StringWriter();
+        var lighting = includeLighting ? new StringWriter() : null;
         try {
-            Summary summary = scanTo(world, chunkX, chunkZ, captureTime, bounds, volume, cancelled,
+            Summary summary = scanTo(world, chunkX, chunkZ, captureTime, bounds, volume, cancelled, includeLighting,
                     sources, lighting, (x, z, emission) -> { });
-            return new Result(sources.toString(), lighting.toString(), summary.chunkCsv(), summary.sources(),
-                    summary.materials());
+            return new Result(sources.toString(), lighting == null ? "" : lighting.toString(), summary.chunkCsv(),
+                    summary.sources(), summary.materials());
         } catch (IOException exception) {
             // StringWriter never throws, but keep the streaming implementation's checked contract honest.
             throw new UncheckedIOException(exception);
@@ -68,12 +73,20 @@ public final class LightScanCsv {
     public static Summary scanTo(String world, int chunkX, int chunkZ, long captureTime, ScanBounds bounds,
                                  Volume volume, BooleanSupplier cancelled, Writer sourcesWriter,
                                  Writer lightingWriter, SourceConsumer sourceConsumer) throws IOException {
+        return scanTo(world, chunkX, chunkZ, captureTime, bounds, volume, cancelled, true, sourcesWriter,
+                lightingWriter, sourceConsumer);
+    }
+
+    public static Summary scanTo(String world, int chunkX, int chunkZ, long captureTime, ScanBounds bounds,
+                                 Volume volume, BooleanSupplier cancelled, boolean includeLighting,
+                                 Writer sourcesWriter, Writer lightingWriter, SourceConsumer sourceConsumer)
+            throws IOException {
         Objects.requireNonNull(world);
         Objects.requireNonNull(bounds);
         Objects.requireNonNull(volume);
         Objects.requireNonNull(cancelled);
         Objects.requireNonNull(sourcesWriter);
-        Objects.requireNonNull(lightingWriter);
+        if (includeLighting) Objects.requireNonNull(lightingWriter);
         Objects.requireNonNull(sourceConsumer);
         int minX = Math.max(bounds.minX(), chunkX * 16);
         int maxX = Math.min(bounds.maxX(), chunkX * 16 + 15);
@@ -82,7 +95,7 @@ public final class LightScanCsv {
         int chunkBlockX = chunkX * 16;
         int chunkBlockZ = chunkZ * 16;
         SegmentedRows rows = new SegmentedRows();
-        SegmentedRows lighting = new SegmentedRows();
+        SegmentedRows lighting = includeLighting ? new SegmentedRows() : null;
         SourcePoints sourcePoints = new SourcePoints();
         Map<String, MutableTotals> materialTotals = new HashMap<>();
         Map<String, String> csvCells = new HashMap<>();
@@ -114,17 +127,27 @@ public final class LightScanCsv {
                     maxSkyLight = Math.max(maxSkyLight, skyLight);
                     blockHistogram[blockLight]++;
                     skyHistogram[skyLight]++;
-                    String material = state.material();
-                    if (!material.equals(lastMaterial)) {
-                        lastMaterial = material;
-                        lastMaterialCell = csvCells.computeIfAbsent(material, LightScanCsv::cell);
+                    String material = null;
+                    if (includeLighting) {
+                        material = state.material();
+                        if (!material.equals(lastMaterial)) {
+                            lastMaterial = material;
+                            lastMaterialCell = csvCells.computeIfAbsent(material, LightScanCsv::cell);
+                        }
+                        lighting.append(prefix).append(x).append(',').append(y).append(',').append(z).append(',')
+                                .append(chunkX).append(',').append(chunkZ).append(',')
+                                .append(lastMaterialCell).append(',')
+                                .append(sourceEmission).append(',').append(blockLight).append(',').append(skyLight).append(',')
+                                .append(Math.max(blockLight, skyLight)).append(',').append(captureTime).endRow();
                     }
-                    lighting.append(prefix).append(x).append(',').append(y).append(',').append(z).append(',')
-                            .append(chunkX).append(',').append(chunkZ).append(',')
-                            .append(lastMaterialCell).append(',')
-                            .append(sourceEmission).append(',').append(blockLight).append(',').append(skyLight).append(',')
-                            .append(Math.max(blockLight, skyLight)).append(',').append(captureTime).endRow();
                     if (sourceEmission <= 0) continue;
+                    if (!includeLighting) {
+                        material = state.material();
+                        if (!material.equals(lastMaterial)) {
+                            lastMaterial = material;
+                            lastMaterialCell = csvCells.computeIfAbsent(material, LightScanCsv::cell);
+                        }
+                    }
                     sources++;
                     emission += sourceEmission;
                     maxEmission = Math.max(maxEmission, sourceEmission);
@@ -157,7 +180,7 @@ public final class LightScanCsv {
                 + "," + blockLightSum + "," + skyLightSum + "," + maxBlockLight + "," + maxSkyLight
                 + histogramValues(blockHistogram) + histogramValues(skyHistogram) + "\n";
         rows.writeTo(sourcesWriter);
-        lighting.writeTo(lightingWriter);
+        if (includeLighting) lighting.writeTo(lightingWriter);
         sourcePoints.forEach(sourceConsumer);
         Map<String, Totals> materials = new HashMap<>(materialTotals.size());
         for (var entry : materialTotals.entrySet()) {
