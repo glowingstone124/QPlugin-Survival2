@@ -17,7 +17,7 @@ commands:
     permission: quantum.qmodstatus
   lightscan:
     description: 扫描指定世界光源并按需导出空间亮度
-    usage: /<command> <scan|status|cancel> [world] [x1 z1 x2 z2 [minY maxY]] [--lighting]
+    usage: /<command> <scan|status|cancel> [world] [x1 z1 x2 z2 [minY maxY]] [--saved|--lighting] [--all-sources|--hide-invisible]
     permission: quantum.lightscan
   builder:
     description: 选择建筑区域并导入 Kotshi Builder

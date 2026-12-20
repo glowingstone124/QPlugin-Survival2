@@ -17,8 +17,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.function.BooleanSupplier;
 import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.zip.Deflater;
 import java.util.zip.GZIPOutputStream;
 
@@ -37,10 +38,19 @@ public final class LightScanCsv {
 
     public interface Volume {
         State state(int x, int y, int z);
+
+        // A saved palette can contain emitters even when its saved light layer is stale.
+        default boolean checkUnlit(int y) {
+            return false;
+        }
     }
 
     @FunctionalInterface
     public interface SourceConsumer {
+        default boolean includes(String material) {
+            return true;
+        }
+
         void accept(int x, int z, int emission);
     }
 
@@ -81,13 +91,38 @@ public final class LightScanCsv {
                                  Volume volume, BooleanSupplier cancelled, boolean includeLighting,
                                  Writer sourcesWriter, Writer lightingWriter, SourceConsumer sourceConsumer)
             throws IOException {
+        return scanTo(world, chunkX, chunkZ, captureTime, bounds, volume, cancelled, includeLighting,
+                sourcesWriter, lightingWriter, sourceConsumer, null);
+    }
+
+    static Summary scanTo(String world, int chunkX, int chunkZ, long captureTime, ScanBounds bounds,
+                          Volume volume, BooleanSupplier cancelled, boolean includeLighting,
+                          Writer sourcesWriter, Writer lightingWriter, SourceConsumer sourceConsumer,
+                          PackedLight packed) throws IOException {
+        Objects.requireNonNull(sourcesWriter);
+        if (includeLighting) Objects.requireNonNull(lightingWriter);
+        return prepare(world, chunkX, chunkZ, captureTime, bounds, volume, cancelled, includeLighting,
+                sourceConsumer::includes, packed).commit(sourcesWriter, lightingWriter, sourceConsumer);
+    }
+
+    record Prepared(Summary summary, SegmentedRows rows, SegmentedRows lighting, SourcePoints points) {
+        Summary commit(Writer sourcesWriter, Writer lightingWriter, SourceConsumer sourceConsumer) throws IOException {
+            rows.writeTo(sourcesWriter);
+            if (lighting != null) lighting.writeTo(lightingWriter);
+            points.forEach(sourceConsumer);
+            return summary;
+        }
+    }
+
+    static Prepared prepare(String world, int chunkX, int chunkZ, long captureTime, ScanBounds bounds,
+                            Volume volume, BooleanSupplier cancelled, boolean includeLighting,
+                            Predicate<String> plot, PackedLight packed) {
+        if (includeLighting) packed = null; // Every material is needed for the per-block CSV.
         Objects.requireNonNull(world);
         Objects.requireNonNull(bounds);
         Objects.requireNonNull(volume);
         Objects.requireNonNull(cancelled);
-        Objects.requireNonNull(sourcesWriter);
-        if (includeLighting) Objects.requireNonNull(lightingWriter);
-        Objects.requireNonNull(sourceConsumer);
+        Objects.requireNonNull(plot);
         int minX = Math.max(bounds.minX(), chunkX * 16);
         int maxX = Math.min(bounds.maxX(), chunkX * 16 + 15);
         int minZ = Math.max(bounds.minZ(), chunkZ * 16);
@@ -115,11 +150,36 @@ public final class LightScanCsv {
         String prefix = cell(world) + ",";
         for (int y = bounds.minY(); y <= bounds.maxY(); y++) {
             if (cancelled.getAsBoolean()) throw new CancellationException();
+            boolean checkUnlit = volume.checkUnlit(y);
             for (int z = minZ; z <= maxZ; z++) {
+                long blockRow = 0;
+                long skyRow = 0;
+                if (packed != null) {
+                    blockRow = packed.blockRow(y, z - chunkBlockZ);
+                    skyRow = packed.skyRow(y, z - chunkBlockZ);
+                    if (!checkUnlit && blockRow == 0 && (skyRow == 0 || skyRow == -1L)) {
+                        int width = maxX - minX + 1;
+                        int sky = skyRow == 0 ? 0 : 15;
+                        blockHistogram[0] += width;
+                        skyHistogram[sky] += width;
+                        skyLightSum += (long) sky * width;
+                        maxSkyLight = Math.max(maxSkyLight, sky);
+                        continue;
+                    }
+                }
                 for (int x = minX; x <= maxX; x++) {
+                    int shift = (x - chunkBlockX) * 4;
+                    if (packed != null && !checkUnlit && ((blockRow >>> shift) & 15) == 0) {
+                        int sky = (int) (skyRow >>> shift) & 15;
+                        blockHistogram[0]++;
+                        skyHistogram[sky]++;
+                        skyLightSum += sky;
+                        maxSkyLight = Math.max(maxSkyLight, sky);
+                        continue;
+                    }
                     State state = volume.state(x - chunkBlockX, y, z - chunkBlockZ);
-                    int blockLight = state.blockLight();
-                    int skyLight = state.skyLight();
+                    int blockLight = packed == null ? state.blockLight() : (int) (blockRow >>> shift) & 15;
+                    int skyLight = packed == null ? state.skyLight() : (int) (skyRow >>> shift) & 15;
                     int sourceEmission = state.emission();
                     blockLightSum += blockLight;
                     skyLightSum += skyLight;
@@ -163,7 +223,7 @@ public final class LightScanCsv {
                         lastData = data;
                         lastDataCell = csvCells.computeIfAbsent(data, LightScanCsv::cell);
                     }
-                    sourcePoints.add(x, z, sourceEmission);
+                    if (plot.test(material)) sourcePoints.add(x, z, sourceEmission);
                     rows.append(prefix).append(x).append(',').append(y).append(',').append(z).append(',')
                             .append(chunkX).append(',').append(chunkZ).append(',')
                             .append(lastMaterialCell).append(',')
@@ -179,15 +239,13 @@ public final class LightScanCsv {
                 + "," + blocks + "," + sources + "," + emission + "," + maxEmission + "," + captureTime
                 + "," + blockLightSum + "," + skyLightSum + "," + maxBlockLight + "," + maxSkyLight
                 + histogramValues(blockHistogram) + histogramValues(skyHistogram) + "\n";
-        rows.writeTo(sourcesWriter);
-        if (includeLighting) lighting.writeTo(lightingWriter);
-        sourcePoints.forEach(sourceConsumer);
+        if (cancelled.getAsBoolean()) throw new CancellationException();
         Map<String, Totals> materials = new HashMap<>(materialTotals.size());
         for (var entry : materialTotals.entrySet()) {
             MutableTotals totals = entry.getValue();
             materials.put(entry.getKey(), new Totals(totals.sources, totals.emission));
         }
-        return new Summary(chunkRow, sources, materials);
+        return new Prepared(new Summary(chunkRow, sources, materials), rows, lighting, sourcePoints);
     }
 
     public static Writer openLighting(Path path) throws IOException {
@@ -243,7 +301,7 @@ public final class LightScanCsv {
         private static final int SEGMENT_CHARS = 64 * 1024;
         private static final int COPY_CHARS = 8 * 1024;
         private final List<StringBuilder> segments = new ArrayList<>();
-        private StringBuilder current = new StringBuilder(SEGMENT_CHARS + 256);
+        private StringBuilder current = new StringBuilder(1024);
 
         SegmentedRows append(String value) {
             current.append(value);
@@ -274,6 +332,10 @@ public final class LightScanCsv {
         }
 
         void writeTo(Writer writer) throws IOException {
+            if (segments.isEmpty() && current.length() <= COPY_CHARS) {
+                if (!current.isEmpty()) writer.write(current.toString());
+                return;
+            }
             char[] buffer = new char[COPY_CHARS];
             for (StringBuilder segment : segments) writeSegment(writer, segment, buffer);
             writeSegment(writer, current, buffer);

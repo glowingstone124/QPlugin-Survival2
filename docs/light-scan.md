@@ -1,70 +1,73 @@
 # 世界光源与空间亮度扫描
 
-生存服管理命令，玩家和控制台均可使用。权限 `quantum.lightscan`，默认仅 OP。
+生存服管理命令，玩家和控制台均可使用。权限 `quantum.lightscan`，默认仅 OP。一次只运行一个任务，世界须已加载，支持 Tab 补全。
 
 ```text
-/lightscan scan world
-/lightscan scan world -1000 -1000 1000 1000
-/lightscan scan world -1000 -1000 1000 1000 60 100
-/lightscan scan world -1000 -1000 1000 1000 60 100 --lighting
+/lightscan scan <世界> [x1 z1 x2 z2 [minY maxY]] [--saved|--lighting] [--all-sources|--hide-invisible]
 /lightscan status
 /lightscan cancel
 ```
 
-参数为 `世界 [x1 z1 x2 z2 [minY maxY]] [--lighting]`。矩形的两个角可交换；所有边界包含端点，省略 Y 时扫描世界的完整建筑高度。世界必须已加载，可用 Tab 补全世界名称。一次只运行一个任务。默认只导出光源、区块汇总和 PNG；只有明确追加 `--lighting` 时才生成逐方块 `lighting.csv.gz`。
+坐标为方块坐标。矩形的两个角可交换，所有边界包含端点；省略 Y 时扫描世界的完整建筑高度。不写坐标则扫描整个世界的候选区块。开关放在坐标之后，顺序不限，不可重复。
 
-## 扫描口径
+```text
+/lightscan scan world -2880 256 -833 2047 --saved --hide-invisible
+/lightscan scan world -4736 -320 895 3071 --saved --hide-invisible
+/lightscan scan world -8000 -6000 2000 2000 --saved
+/lightscan scan world -1000 -1000 1000 1000 --all-sources
+/lightscan scan world -100 -100 100 100 60 100 --lighting
+```
 
-统计方块**当前状态自身的发光强度大于 0**的光源，包括火把、岩浆、火、海晶灯，以及亮着的红石灯、熔炉、蜡烛等；熄灭的方块不计入。不把受邻近光源照亮的空气/普通方块当作光源，不统计天空光、实体或客户端动态光源。
+前两例为生存服主城区（2048×1792）和含外围路网的广域图（5632×3392），均为一方块一像素。它们只是示例，不会改变其他任务的范围。
 
-区块汇总会统计传播后的空间亮度直方图和总和，但默认不把每个方块展开成一行。追加 `--lighting` 时才逐方块导出传播后的空间亮度，包含空气、实体方块以及零亮度位置，区分 `block_light`（方块光照）与 `sky_light`（天空光照）。`sky_light` 是存储的原始天空光，未应用昼夜/天气的衰减；`max_stored_light` 只是两个存储层的最大值，不代表夜间的实际亮度，也不能直接作为怪物生成判定。
+## 选择数据来源
 
-通过 [BlockData.getLightEmission()](https://jd.papermc.io/paper/1.21.10/org/bukkit/block/data/BlockData.html#getLightEmission()) 判断光源，不维护易遗漏的材质名单。这里的 `emission_sum` 是光源强度的统计和，并不是光照传播模拟或实际照明覆盖率。
+| 模式 | 候选和读取方式 | 适用场景 |
+| --- | --- | --- |
+| 默认 | `paper_snapshot`：已保存区块及任务开始时已加载区块的并集，异步加载并复制快照 | 需要包含尚未保存的改动 |
+| `--saved` | `moonrise_saved`：只枚举存档位置表，通过 Paper 26.2 的 Moonrise I/O 队列低优先级读取区块 NBT，不加载游戏区块，不重算光照 | 大范围光源分布和区块统计，可能看不到尚未保存的改动 |
+| `--lighting` | 使用实时快照，额外写入逐方块 `lighting.csv.gz`，与 `--saved` 互斥 | 小范围分析空间亮度。384 格高度的完整区块有 98,304 行，5000×5000 范围最多约 96 亿行 |
 
-全世界扫描枚举该维度 Anvil `region/*.mca` 的位置表，并合并任务开始时已加载但可能尚未保存的区块；指定范围时过滤同一候选集合。支持主世界、下界 `DIM-1/region`、末地 `DIM1/region` 的标准目录及世界根目录 `region` 布局。没有磁盘区域文件且未加载的区块不在扫描集合中。文件头损坏会让任务失败，避免把漏扫当成成功。
+两种后端都只从目标维度的 `region/*.mca` 读取位置表来枚举已保存的区块，不自行读取活动存档的数据扇区，也不生成新地形。没有磁盘记录的区块不属于 `--saved` 的候选，不能把这些空白当作无光。区块逐个读取，**不是同一时刻的全世界快照**，开始枚举后新增的区块不保证包含。
 
-区块按最多 8 个一批使用 Paper 异步加载接口且 `generate=false`，不生成新地形；批次仍由主线程统一发起并取得[只读快照](https://jd.papermc.io/paper/26.1.2/org/bukkit/ChunkSnapshot.html)，扫描和磁盘写入在专用后台线程完成。这样能让同批区块 I/O 重叠并消除逐区块等待一个服务器 tick 的上限，同时把在途/已就绪快照严格限制为 8 个。扫描临时加载的区块取得快照后请求安全卸载，由服务器决定实际卸载时机；已有玩家或插件需求的区块不强制卸载。
+`--saved` 针对本项目的 Paper 26.2 内部接口和 Starlight 存档。只处理状态为 `full` 的区块，检查 `DataVersion`（3218 至当前服务器版本）、Starlight 光照版本（8–10）和请求高度内的区段。旧版只转换方块调色板条目的副本，不执行整区块升级，不写回世界。不支持或缺失时在 `metadata.json.skip_reasons` 记录 `unsupported_data_version`、`unsupported_light`、`missing_section`、`not_full` 或 `missing`，不会混入实时快照补齐。升级 Paper 后需重新验证此后端。
 
-加载仍有服务器开销，大世界建议先扫描小范围评估速度，再在低负载时运行。区块逐个取得快照，扫描期间发生的变化可能体现于后面的区块；这不是同一时刻的全世界快照，开始枚举后新增的区块也不保证包含。
+## 光源与绘图口径
 
-线程边界：主线程只负责命令及世界信息读取、已加载区块坐标捕获、发起区块加载、取得快照和安全卸载请求、消息通知。区域文件枚举、范围过滤、逐方块读取快照、光源判定、亮度汇总、CSV/JSON 序列化、Gzip 压缩、PNG 渲染和文件写入全部由专用 `QO-light-scan` 后台线程执行。区块加载回调只交接快照，不执行扫描。扫描入口、快照处理和元数据写入均校验后台线程身份，误放进主线程时直接拒绝执行；主线程不等待任务完成。
+用方块状态的 `getLightEmission() > 0` 判断光源（快照用 `BlockData`，存档用 `BlockState`）。只统计自身发光的方块，例如火把、岩浆、点亮的红石灯、熔炉、蜡烛。受邻近光源照亮的空气、天空光、实体和客户端动态光源不计入。`emission_sum` 是光源强度之和，不是实际照明覆盖率。
 
-默认模式不生成逐方块 CSV，因此不会为每个空气/普通方块追加字符串、分段缓存或执行 gzip 写入；仍会读取快照中的方块光和天空光，用于 `chunks.csv` 的总和、最大值与直方图。`--lighting` 模式下，逐方块 CSV 在每个区块内使用 64 KiB 分段缓冲，完整处理成功后才提交，避免旧实现为每个完整高度区块构造并复制一个数 MiB 的连续字符串。`sources.csv.gz` 和可选的 `lighting.csv.gz` 都是 UTF-8 的快速 gzip 流；光源平面图在扫描过程中直接写入有界的调色板像素缓冲，结束时直接导出 PNG，不需要中间 RAW 图片。常见方块状态及其 256 种方块光/天空光组合会在区块内复用，避免为每个方块创建临时状态对象。
+**图像过滤不改变 CSV、光源总数或亮度统计。** 默认 PNG 隐藏岩浆、发光地衣、岩浆块、洞穴藤蔓等常见天然发光材质，保留地下和室内灯具。按材质筛选不能证明方块是谁放的，也可能隐藏人工摆放的同种材质。
+
+- `--hide-invisible`：在默认基础上再隐藏隐形 `LIGHT` 方块，适合观察城区实际灯具和路网，避免成片的隐形照明遮挡建筑。
+- `--all-sources`：显示所有材质，和 `--hide-invisible` 互斥。两种开关都可以与任一种数据来源搭配。
+
+`sources.png` 北（负 Z）朝上，东（正 X）朝右。透明表示该像素范围没有成功扫描的区块，深色表示已扫描但没有被绘制的光源；同一像素累加所有绘制光源的 `emission`，到 254 饱和。绘图边界是指定矩形，未指定时取候选区块的外接矩形。最长边不超过 8192 像素，超出时按整数 `blocks_per_pixel` 等比缩小。像素坐标从左上角 `(0,0)` 算起：`px = floor((x - min_x) / blocks_per_pixel)`，`pz = floor((z - min_z) / blocks_per_pixel)`。边界、比例、`filter`、`excluded_materials` 和 `plotted_sources` 见 `metadata.json.source_map`。
 
 ## 导出文件
 
-对完整高度的 5000×5000 范围，逐方块输出大约是数十亿行；即使使用 gzip，也只是压缩传输，不会消除遍历、序列化和存储成本。因此 `--lighting` 现在是显式的重型兼容选项，常规分析应使用 `sources.csv.gz`、`sources.png`、`chunks.csv` 和 `materials.csv`。
-
-结果位于 `plugins/QuantumPlugin/light-scans/<UTC时间>-<随机ID>/`（以实际插件数据目录为准）。命令完成消息和 `status` 会显示完整路径。
+输出目录为 `plugins/QuantumPlugin/light-scans/<UTC时间>-<随机ID>/`（以实际插件数据目录为准）。完成消息和 `status` 会显示路径。CSV 使用 UTF-8，文本字段以双引号转义，保留含逗号的方块状态。`capture_full_time` 是世界 tick 时间，不是 UTC；默认记录快照采集时间，`--saved` 记录区块的 `LastUpdate`。
 
 | 文件 | 用途 |
 | --- | --- |
-| `sources.csv.gz` | 每个光源的世界、XYZ、区块坐标、材质、完整方块状态、`emission`、所在位置的 `block_light`/`sky_light`、区块快照世界时间；UTF-8 CSV 的快速 gzip 流 |
-| `sources.png` | 自动生成的俯视 XZ 光源分布图；北（负 Z）朝上，东（正 X）朝右，最长边不超过 8192 像素 |
-| `lighting.csv.gz` | **仅 `--lighting`** 时生成。Gzip 压缩的逐方块空间亮度 CSV：世界、XYZ、区块坐标、材质、源发光强度、传播后的方块光、原始天空光、两层最大值和快照时间；包含空气和零亮度位置 |
-| `chunks.csv` | 每个成功扫描区块的中心 XZ、实际扫描范围、扫描方块数、光源数、强度和、最大强度、快照时间，以及两类空间亮度的和、最大值和各级亮度数量（`block_light_0`–`15`、`sky_light_0`–`15`）；包含零光源区块 |
-| `materials.csv` | 按材质汇总的光源数量与强度和 |
-| `metadata.json` | 数据版本、世界 UUID、起止 UTC 时间、范围、任务状态、`output_mode`、候选/成功/跳过区块数、光源总数、PNG 参数、各阶段耗时、统计口径和错误信息；默认模式的 `lighting_csv` 与 `lighting_definition` 为 `null` |
+| `sources.png` | 自动生成的俯视 XZ 光源图，单个火把也有明亮色阶；可直接查看，无需中间 RAW 或重新解析 CSV |
+| `sources.csv.gz` | 每个光源的世界、XYZ、区块坐标、材质、方块状态、`emission`、所在位置的 `block_light`/`sky_light` 及时间 |
+| `chunks.csv` | 每个成功区块的中心、实际扫描边界、扫描方块数、光源数、强度和、最大强度、时间，以及两种亮度的和、最大值和各级数量（`block_light_0`–`15`、`sky_light_0`–`15`）；含零光源区块 |
+| `materials.csv` | 按材质汇总光源数量与强度和 |
+| `lighting.csv.gz` | 仅 `--lighting` 生成；包含空气及零亮度位置的 XYZ、区块、材质、源强度、两层存储亮度、两层最大值和时间 |
+| `metadata.json` | Schema 5：世界及 UUID、UTC 起止时间、范围、状态、`backend`、`output_mode`、候选/成功/跳过区块数、光源总数、绘图参数、耗时、统计口径和错误；未启用逐方块输出时 `lighting_csv` 和 `lighting_definition` 为 `null` |
 
-CSV 使用 UTF-8，文本字段以双引号转义，能保留含逗号的方块状态。坐标以方块为单位，亮度为 0–15。`capture_full_time` 是游戏世界 tick 时间，用于辨认分批快照，并非 UTC 时间。
+`block_light` 是传播后的方块光，`sky_light` 是未应用昼夜和天气衰减的原始天空光，均为 0–15。`max_stored_light` 只是两层最大值，不是夜间实际亮度，不能直接用于怪物生成判定。区块平均方块光为 `block_light_sum / scanned_blocks`，零方块光比例为 `block_light_0 / scanned_blocks`，均包含固体方块内部。边缘区块按实际扫描面积或体积归一化；未出现在 `chunks.csv` 中的格子是缺失数据，不是 0。精确坐标或楼层分析可直接按 `sources.csv.gz` 的 XYZ 聚合；需要按空气等材质分析传播亮度时再用 `--lighting`。大表建议用 pandas `chunksize` 分批读取。
 
-`sources.png` 在扫描过程中直接累计，不会重新读取 `sources.csv.gz` 或 `lighting.csv.gz`。扫描范围任一边超过 8192 方块时会自动按整数 `blocks_per_pixel` 等比缩小；实际像素尺寸、坐标边界和每像素方块数写入 `metadata.json` 的 `source_map`。透明像素表示没有成功扫描的区域，深色表示已扫描但没有光源，颜色由该像素内光源 `emission` 的饱和累加决定；它用于快速观察分布，精确数量和坐标仍以 CSV 为准。完整世界扫描按候选区块的最小外接矩形绘图，显式坐标扫描按请求矩形绘图。
+## 并发和性能定位
 
-性能定位可直接查看 `metadata.json.performance`：`snapshot_stall_ms` 是预取后后台线程仍等待快照的时间，`scan_and_export_ms` 是逐方块扫描以及当前启用的 CSV/Gzip 输出时间，`source_map_write_ms` 是最终 PNG 编码时间。前者高时瓶颈通常是区块加载/磁盘，后两项高时瓶颈在 CPU、压缩或输出磁盘。
+- 实时快照：在主线程用 `getChunkAtAsync(..., false)` 发起加载，取得只读快照后对临时加载的区块请求安全卸载。每批最多 8 个，默认预取下一批，最多两批；`--lighting` 为单批。每 tick 最多发起 16 个请求，不限制先前请求在同一 tick 完成的数量。后台从已复制的快照光照层按 64 位读取一行 16 格；布局或访问不兼容时回退到公共快照 API。
+- 存档：最多 32 个在途请求，I/O 回调只交接数据，由 1–4 个 `QO-light-decode-*` 线程并行解码，每线程独立缓存。调色板没有发光状态时不逐格查方块索引；有发光状态时，即使存储的方块光为零仍检查光源。均匀亮度行可整行统计。
+- `QO-light-scan` 后台线程负责枚举、协调和按区块顺序提交 CSV、汇总与 PNG，工作线程不并发写同一个输出。gzip 采用流式压缩，逐方块输出按区块分段缓冲。主线程不等待导出。大面积扫描依然占用 CPU、I/O 和内存，建议先小范围采样，避开服务器高负载时段。
 
-只有追加 `--lighting` 时才会生成空间亮度 CSV；其中一行对应一个方块位置。384 格高度的完整区块有 98,304 行，因此全世界导出可能很大；建议先用矩形范围和 Y 范围扫描。Excel 使用前解压 `lighting.csv.gz`；pandas 可直接读取压缩文件，大文件应使用 `chunksize` 分批读取。
-
-热力图可直接取 `chunks.csv` 的 `center_x`、`center_z`、`source_count`；细粒度图可将 `sources.csv.gz` 的 XZ 按任意网格聚合，也可用 Y 字段筛选楼层。范围边缘区块的扫描面积可能小于 16×16，比较密度时用实际范围计算面积，或按 `scanned_blocks` 归一化。未出现于 `chunks.csv` 的格子应显示为缺失数据，而不是 0。
-
-区块空间亮度热力图可用 `block_light_sum / scanned_blocks` 作区块平均方块光，用 `block_light_0 / scanned_blocks` 作零方块光比例。两者均包含固体方块内部；如果已追加 `--lighting` 且关心通道或玩家活动空间，可分批读取 `lighting.csv.gz`，按材质（如空气）及高度筛选后再聚合。
-
-一般查看光源分布无需额外脚本：扫描完成后直接打开 `sources.png`。需要重新聚合时，
-可在支持透视表的表格工具中以 `chunk_z` 为行、`chunk_x` 为列、`source_count` 为值；
-缺失格子保持为空，不要填零。指定高度的细粒度图则先按 `lighting.csv.gz` 的 `y` 过滤，
-再以 `z`、`x` 和 `block_light` 建立透视表。
+查看 `metadata.json.performance` 中的 `elapsed_ms`、`scanned_chunks_per_second`、`discovery_ms` 和 `source_map_write_ms`。实时 `snapshot_stall_ms` 是预取后仍等待快照的时间，包含调度、加载与复制，不能直接等同于磁盘 I/O；结合 `dispatch_queue_mean_ms_per_batch`、`chunk_load_mean_ms_per_request`、`snapshot_copy_mean_ms_per_chunk` 和 `packed_light_chunks` 判读。存档 `saved_read_decode_stall_ms` 是顺序提交时等待下一份读取和解码结果的时间。`scan_and_export_ms` 在快照模式包含计算和提交，在存档模式只计顺序提交阶段。并发请求的延迟存在重叠，不能简单相加。
 
 ## 完整性与取消
 
-`metadata.json` 的 `status` 为 `running`、`completed`、`cancelled` 或 `failed`。仅当 `status=completed` 且没有跳过区块时，`complete=true`，表示完成了本次枚举的候选集合。
+`metadata.json.status` 为 `running`、`completed`、`cancelled` 或 `failed`。只有 `completed` 且未跳过区块时 `complete=true`，只表示完成本次枚举的候选集合，不保证矩形内所有地形已生成。
 
-取消或停用插件时保留已完成区块，未完成的当前区块不会提交到 CSV 或 PNG；仍会为已经完成的区块生成部分 `sources.png`。不存在/未完全生成而无法加载的候选区块会跳过并计数；加载报错、60 秒超时或写入失败会终止任务。统计前应查看元数据，避免把部分导出当作完整世界数据。进程异常退出时可能保留 `running` 状态或写到一半的 CSV，此类导出不可视为完整。
+`/lightscan cancel`、卸载目标世界或停用插件会请求取消，已提交的完整区块保留，已创建的地图会尝试写出部分 PNG。区域文件头截断、区块坐标或数据格式异常、读取报错、等待单个结果超过 60 秒、写入失败会终止任务。统计前先检查元数据。进程异常退出时可能留下 `running` 或写到一半的文件，此类结果不可视为完整。

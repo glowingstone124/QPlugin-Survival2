@@ -2,6 +2,7 @@ package vip.qoriginal.quantumplugin.lightscan;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
@@ -37,6 +38,7 @@ public final class RegionChunkIndex {
             if (bounds == null || bounds.includesChunk(pos.x(), pos.z())) result.add(pos);
         }
         if (!Files.exists(regionDirectory)) return result;
+        ByteBuffer header = ByteBuffer.allocate(4096);
         try (var paths = Files.newDirectoryStream(regionDirectory, "*.mca")) {
             for (Path path : paths) {
                 if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new CancellationException();
@@ -53,8 +55,9 @@ public final class RegionChunkIndex {
                         || baseZ > Math.floorDiv(bounds.maxZ(), 16))) continue;
                 try (var file = new RandomAccessFile(path.toFile(), "r")) {
                     if (file.length() < 8192) throw new IOException("区域文件头不完整: " + path);
+                    file.readFully(header.array());
                     for (int i = 0; i < 1024; i++) {
-                        int location = file.readInt();
+                        int location = header.getInt(i * Integer.BYTES);
                         if ((location >>> 8) < 2 || (location & 255) == 0) continue;
                         Position pos = new Position((int) baseX + i % 32, (int) baseZ + i / 32);
                         if (bounds == null || bounds.includesChunk(pos.x(), pos.z())) result.add(pos);
