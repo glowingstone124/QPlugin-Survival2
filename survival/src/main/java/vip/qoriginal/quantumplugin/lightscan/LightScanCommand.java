@@ -38,7 +38,7 @@ import java.util.logging.Level;
 /** One job at a time, bounded chunk-load batches; all world access stays on the server thread. */
 public final class LightScanCommand implements TabExecutor, AutoCloseable {
     private static final String PERMISSION = "quantum.lightscan";
-    private static final int SNAPSHOT_BATCH_SIZE = 4;
+    private static final int SNAPSHOT_BATCH_SIZE = 8;
     private final JavaPlugin plugin;
     private final LightScanWorker worker = new LightScanWorker();
     private volatile boolean closed;
@@ -137,7 +137,7 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
             current.total = chunks.size();
             current.sourceMap = LightSourceMap.create(current.requestedBounds, chunks);
             current.state = "scanning";
-            try (var sources = Files.newBufferedWriter(current.output.resolve("sources.csv"), StandardCharsets.UTF_8);
+            try (var sources = LightScanCsv.openGzip(current.output.resolve("sources.csv.gz"));
                  var summary = Files.newBufferedWriter(current.output.resolve("chunks.csv"), StandardCharsets.UTF_8);
                  var lighting = LightScanCsv.openLighting(current.output.resolve("lighting.csv.gz"))) {
                 sources.write(LightScanCsv.SOURCES_HEADER);
@@ -171,7 +171,9 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
                         var result = processSnapshot(current, pos, snapshot, sources, lighting);
                         checkCancelled(current);
                         summary.write(result.chunkCsv());
-                        result.materials().forEach((material, totals) -> current.materials.merge(material, totals, LightScanCsv::add));
+                        for (var entry : result.materials().entrySet()) {
+                            current.materials.merge(entry.getKey(), entry.getValue(), LightScanCsv::add);
+                        }
                         current.sourceMap.markScanned(pos.x(), pos.z(), current.bounds);
                         current.sources += result.sources();
                         current.scanned++;
@@ -232,30 +234,46 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
                                                  java.io.Writer sources, java.io.Writer lighting) throws IOException {
         worker.requireWorkerThread();
         Map<Material, LightScanCsv.State[]> airStates = new EnumMap<>(Material.class);
+        Map<Material, LightScanCsv.State[]> darkStates = new EnumMap<>(Material.class);
         Map<BlockData, LightScanCsv.State[]> states = new HashMap<>();
         return LightScanCsv.scanTo(current.worldName, pos.x(), pos.z(), snapshot.getCaptureFullTime(),
                 current.bounds, (x, y, z) -> {
                     var material = snapshot.getBlockType(x, y, z);
                     int blockLight = snapshot.getBlockEmittedLight(x, y, z);
                     int skyLight = snapshot.getBlockSkyLight(x, y, z);
-                    int lightIndex = blockLight * 16 + skyLight;
-                    LightScanCsv.State[] variants;
                     if (material.isAir()) {
-                        variants = airStates.computeIfAbsent(material, ignored -> new LightScanCsv.State[256]);
-                    } else {
-                        BlockData data = snapshot.getBlockData(x, y, z);
-                        variants = states.computeIfAbsent(data, ignored -> new LightScanCsv.State[256]);
+                        int lightIndex = blockLight * 16 + skyLight;
+                        LightScanCsv.State[] variants = airStates.computeIfAbsent(material,
+                                ignored -> new LightScanCsv.State[256]);
                         LightScanCsv.State cached = variants[lightIndex];
-                        if (cached != null) return cached;
+                        if (cached == null) {
+                            cached = new LightScanCsv.State(material.name(), "", 0, blockLight, skyLight);
+                            variants[lightIndex] = cached;
+                        }
+                        return cached;
+                    }
+                    if (blockLight == 0) {
+                        // A block with positive BlockData emission also contributes positive block light at
+                        // its own position. Avoiding getBlockData for the usual dark blocks is the main hot
+                        // path win for terrain scans; sky light is still retained in the cache key.
+                        LightScanCsv.State[] variants = darkStates.computeIfAbsent(material,
+                                ignored -> new LightScanCsv.State[16]);
+                        LightScanCsv.State cached = variants[skyLight];
+                        if (cached == null) {
+                            cached = new LightScanCsv.State(material.name(), "", 0, 0, skyLight);
+                            variants[skyLight] = cached;
+                        }
+                        return cached;
+                    }
+                    int lightIndex = blockLight * 16 + skyLight;
+                    BlockData data = snapshot.getBlockData(x, y, z);
+                    LightScanCsv.State[] variants = states.computeIfAbsent(data,
+                            ignored -> new LightScanCsv.State[256]);
+                    LightScanCsv.State cached = variants[lightIndex];
+                    if (cached == null) {
                         int emission = data.getLightEmission();
                         cached = new LightScanCsv.State(material.name(), emission > 0 ? data.getAsString() : "",
                                 emission, blockLight, skyLight);
-                        variants[lightIndex] = cached;
-                        return cached;
-                    }
-                    LightScanCsv.State cached = variants[lightIndex];
-                    if (cached == null) {
-                        cached = new LightScanCsv.State(material.name(), "", 0, blockLight, skyLight);
                         variants[lightIndex] = cached;
                     }
                     return cached;
@@ -320,7 +338,7 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
     private void writeMetadata(Job current, String state, Instant finished) throws IOException {
         worker.requireWorkerThread();
         Map<String, Object> meta = new LinkedHashMap<>();
-        meta.put("schema_version", 2);
+        meta.put("schema_version", 3);
         meta.put("status", state);
         meta.put("complete", state.equals("completed") && current.skipped == 0);
         meta.put("world", current.worldName);
@@ -333,6 +351,8 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
         meta.put("scanned_chunks", current.scanned);
         meta.put("skipped_chunks", current.skipped);
         meta.put("source_count", current.sources);
+        meta.put("sources_csv", "sources.csv.gz");
+        meta.put("lighting_csv", "lighting.csv.gz");
         meta.put("source_definition", "BlockData.getLightEmission() > 0; includes natural and artificial block sources; excludes skylight and entity/dynamic lighting");
         meta.put("lighting_definition", "Every block position including air and zero light; stored propagated block light and raw skylight, both 0-15. max_stored_light=max(block_light,sky_light), without time/weather skylight darkening.");
         meta.put("source_map", current.sourceMapMetadata);
@@ -364,7 +384,7 @@ public final class LightScanCommand implements TabExecutor, AutoCloseable {
 
     private void help(CommandSender sender) {
         CommandMessages.info(sender, "/lightscan scan <世界> [x1 z1 x2 z2 [minY maxY]]");
-        CommandMessages.info(sender, "/lightscan status | cancel；导出到插件目录 light-scans/，含光源 CSV/PNG、空间亮度 CSV.gz、区块热力图数据和材质统计。");
+        CommandMessages.info(sender, "/lightscan status | cancel；导出到插件目录 light-scans/，含光源 CSV.gz/PNG、空间亮度 CSV.gz、区块热力图数据和材质统计。");
     }
 
     @Override

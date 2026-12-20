@@ -1,6 +1,10 @@
 package vip.qoriginal.quantumplugin.lightscan;
 
+import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import javax.imageio.stream.ImageOutputStream;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferByte;
 import java.awt.image.IndexColorModel;
@@ -10,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Collection;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -94,8 +99,22 @@ final class LightSourceMap {
         Files.createDirectories(target.getParent());
         Path temporary = Files.createTempFile(target.getParent(), "." + target.getFileName(), ".tmp");
         try {
-            if (!ImageIO.write(image, "PNG", temporary.toFile())) {
-                throw new IOException("JRE 中没有可用的 PNG writer");
+            Iterator<ImageWriter> writers = ImageIO.getImageWritersByFormatName("PNG");
+            if (!writers.hasNext()) throw new IOException("JRE 中没有可用的 PNG writer");
+            ImageWriter writer = writers.next();
+            try (ImageOutputStream output = ImageIO.createImageOutputStream(temporary.toFile())) {
+                if (output == null) throw new IOException("无法创建 PNG 输出流: " + temporary);
+                writer.setOutput(output);
+                ImageWriteParam parameters = writer.getDefaultWriteParam();
+                if (parameters.canWriteCompressed()) {
+                    parameters.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+                    // PNG quality 1.0 maps to the lowest deflate effort. The map is already palette
+                    // indexed, so a fast write is preferable to spending scan time on extra compression.
+                    parameters.setCompressionQuality(1.0f);
+                }
+                writer.write(null, new IIOImage(image, null, null), parameters);
+            } finally {
+                writer.dispose();
             }
             try {
                 Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

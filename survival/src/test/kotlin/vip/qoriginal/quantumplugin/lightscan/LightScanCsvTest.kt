@@ -144,6 +144,17 @@ class LightScanCsvTest {
     }
 
     @Test
+    fun `generic gzip csv stream round trips source rows`() {
+        val file = Files.createTempFile("qo-sources", ".csv.gz")
+        try {
+            val text = LightScanCsv.SOURCES_HEADER + "\"世界\",0,1,2,0,0,\"TORCH\",\"minecraft:torch\",14,14,0,123\n"
+            LightScanCsv.openGzip(file).use { it.write(text) }
+            val actual = GZIPInputStream(Files.newInputStream(file)).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            assertEquals(text, actual)
+        } finally { Files.delete(file) }
+    }
+
+    @Test
     fun `chunk bounds use floor division and reject invalid limits`() {
         val bounds = ScanBounds(-17, -64, -1, -1, 319, 0)
         assertTrue(bounds.includesChunk(-2, -1))

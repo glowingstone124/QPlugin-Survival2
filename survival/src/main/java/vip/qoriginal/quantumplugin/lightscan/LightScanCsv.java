@@ -1,12 +1,12 @@
 package vip.qoriginal.quantumplugin.lightscan;
 
-import java.io.IOException;
-import java.io.Writer;
 import java.io.BufferedWriter;
-import java.io.OutputStreamWriter;
+import java.io.IOException;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -84,8 +84,12 @@ public final class LightScanCsv {
         SegmentedRows rows = new SegmentedRows();
         SegmentedRows lighting = new SegmentedRows();
         SourcePoints sourcePoints = new SourcePoints();
-        Map<String, Totals> materials = new HashMap<>();
+        Map<String, MutableTotals> materialTotals = new HashMap<>();
         Map<String, String> csvCells = new HashMap<>();
+        String lastMaterial = null;
+        String lastMaterialCell = null;
+        String lastData = null;
+        String lastDataCell = null;
         long sources = 0;
         long emission = 0;
         int maxEmission = 0;
@@ -110,21 +114,37 @@ public final class LightScanCsv {
                     maxSkyLight = Math.max(maxSkyLight, skyLight);
                     blockHistogram[blockLight]++;
                     skyHistogram[skyLight]++;
+                    String material = state.material();
+                    if (!material.equals(lastMaterial)) {
+                        lastMaterial = material;
+                        lastMaterialCell = csvCells.computeIfAbsent(material, LightScanCsv::cell);
+                    }
                     lighting.append(prefix).append(x).append(',').append(y).append(',').append(z).append(',')
                             .append(chunkX).append(',').append(chunkZ).append(',')
-                            .append(csvCells.computeIfAbsent(state.material(), LightScanCsv::cell)).append(',')
+                            .append(lastMaterialCell).append(',')
                             .append(sourceEmission).append(',').append(blockLight).append(',').append(skyLight).append(',')
                             .append(Math.max(blockLight, skyLight)).append(',').append(captureTime).endRow();
                     if (sourceEmission <= 0) continue;
                     sources++;
                     emission += sourceEmission;
                     maxEmission = Math.max(maxEmission, sourceEmission);
-                    materials.merge(state.material(), new Totals(1, sourceEmission), LightScanCsv::add);
+                    MutableTotals totals = materialTotals.get(material);
+                    if (totals == null) {
+                        totals = new MutableTotals();
+                        materialTotals.put(material, totals);
+                    }
+                    totals.sources++;
+                    totals.emission += sourceEmission;
+                    String data = state.data();
+                    if (!data.equals(lastData)) {
+                        lastData = data;
+                        lastDataCell = csvCells.computeIfAbsent(data, LightScanCsv::cell);
+                    }
                     sourcePoints.add(x, z, sourceEmission);
                     rows.append(prefix).append(x).append(',').append(y).append(',').append(z).append(',')
                             .append(chunkX).append(',').append(chunkZ).append(',')
-                            .append(csvCells.computeIfAbsent(state.material(), LightScanCsv::cell)).append(',')
-                            .append(csvCells.computeIfAbsent(state.data(), LightScanCsv::cell)).append(',')
+                            .append(lastMaterialCell).append(',')
+                            .append(lastDataCell).append(',')
                             .append(sourceEmission).append(',').append(blockLight).append(',').append(skyLight).append(',')
                             .append(captureTime).endRow();
                 }
@@ -139,10 +159,20 @@ public final class LightScanCsv {
         rows.writeTo(sourcesWriter);
         lighting.writeTo(lightingWriter);
         sourcePoints.forEach(sourceConsumer);
+        Map<String, Totals> materials = new HashMap<>(materialTotals.size());
+        for (var entry : materialTotals.entrySet()) {
+            MutableTotals totals = entry.getValue();
+            materials.put(entry.getKey(), new Totals(totals.sources, totals.emission));
+        }
         return new Summary(chunkRow, sources, materials);
     }
 
     public static Writer openLighting(Path path) throws IOException {
+        return openGzip(path);
+    }
+
+    /** Opens a UTF-8 CSV writer backed by a fast, buffered gzip stream. */
+    public static Writer openGzip(Path path) throws IOException {
         return new BufferedWriter(new OutputStreamWriter(new FastGzipOutputStream(Files.newOutputStream(path), 65536),
                 StandardCharsets.UTF_8), 65536);
     }
@@ -172,6 +202,11 @@ public final class LightScanCsv {
 
     public static String cell(String value) {
         return "\"" + value.replace("\"", "\"\"") + "\"";
+    }
+
+    private static final class MutableTotals {
+        private long sources;
+        private long emission;
     }
 
     private static final class FastGzipOutputStream extends GZIPOutputStream {
