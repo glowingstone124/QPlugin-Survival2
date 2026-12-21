@@ -88,6 +88,7 @@ public final class MinecraftLlmClient {
         String message = string(detail, "message");
         String fallback = switch (code == null ? "" : code) {
             case "weekly_quota_exceeded", "daily_quota_exceeded" -> "本周额度与 Paid Credits 不足，可购买 Credits 继续使用。";
+            case "quota_5h_exceeded" -> "已用完 5 小时额度。注册并绑定正式 QO 账号即可解除此限制：https://qoriginal.vip/register";
             case "rate_limited" -> "请求过于频繁或达到并发限制，请稍后重试。";
             case "duplicate_request" -> "这个请求已经提交，请稍候。";
             case "quota_unavailable" -> "额度服务暂时不可用，请稍后重试。";
@@ -100,7 +101,7 @@ public final class MinecraftLlmClient {
                 default -> "AI 请求失败（HTTP " + status + "）。";
             };
         };
-        String result = message == null || message.isBlank() ? fallback : message.trim();
+        String result = "quota_5h_exceeded".equals(code) || message == null || message.isBlank() ? fallback : message.trim();
         String retry = header(headers, "Retry-After");
         if (status == 429 && retry != null) {
             try {
