@@ -25,9 +25,20 @@ allprojects {
 		maven {
 			url = uri("https://repo.maven.apache.org/maven2/")
 		}
-		maven {
-			url = uri("https://repo.papermc.io/repository/maven-public/")
+		val paperPublic = "https://repo.papermc.io/repository/maven-public/"
+		// The shaded Codebook tool publishes Gradle metadata; its Maven POM imports a BOM.
+		maven(paperPublic) {
+			name = "paperCodebook"
+			content {
+				onlyForConfigurations("macheCodebook")
+				includeModule("io.papermc.codebook", "codebook-cli")
+			}
+			metadataSources {
+				gradleMetadata()
+				mavenPom()
+			}
 		}
+		maven(paperPublic)
 		maven {
 			url = uri("https://oss.sonatype.org/content/groups/public/")
 		}

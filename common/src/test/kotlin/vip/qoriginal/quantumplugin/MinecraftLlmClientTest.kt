@@ -38,6 +38,18 @@ class MinecraftLlmClientTest {
         assertTrue(error.message!!.contains("60 分钟"))
     }
 
+    @Test fun `five hour denial offers formal account registration and observes retry after`() {
+        val error = assertFailsWith<MinecraftLlmClient.ApiException> {
+            MinecraftLlmClient.parseResponse(Request.Response(429,
+                """{"error":{"code":"quota_5h_exceeded","message":"quota exceeded"}}""",
+                mapOf("retry-after" to listOf("7200"))))
+        }
+        val message = error.message!!
+        assertTrue(message.contains("https://qoriginal.vip/register"))
+        assertTrue(message.contains("约 2 小时后可重试"))
+        assertFalse(message.contains("本周额度"))
+    }
+
     @Test fun `rate limits are distinct from quota exhaustion and never return a chat answer`() {
         val error = assertFailsWith<MinecraftLlmClient.ApiException> {
             MinecraftLlmClient.parseResponse(Request.Response(429,
