@@ -11,6 +11,11 @@ import org.bukkit.entity.Player;
 import org.bukkit.entity.LivingEntity;
 
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.Damageable;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.entity.Entity;
 
 import java.util.Map;
 import java.util.Optional;
@@ -89,9 +94,89 @@ final class WorldObservation {
             int previous = counts.has(material) ? counts.get(material).getAsInt() : 0;
             counts.addProperty(material, previous + stack.getAmount());
         }
+        return counts;
+    }
+
+    private static JsonObject equipment(Player player) {
+        PlayerInventory slots = player.getInventory();
+        JsonObject gear = new JsonObject();
+        item(gear, "main_hand", slots.getItemInMainHand());
+        item(gear, "off_hand", slots.getItemInOffHand());
+        item(gear, "helmet", slots.getHelmet());
+        item(gear, "chestplate", slots.getChestplate());
+        item(gear, "leggings", slots.getLeggings());
+        item(gear, "boots", slots.getBoots());
+        return gear;
+    }
+
+    private static void item(JsonObject gear, String slot, ItemStack stack) {
+        if (stack == null || stack.getType().isAir()) return;
+        JsonObject data = new JsonObject();
+        data.addProperty("type", stack.getType().name());
+        ItemMeta meta = stack.getItemMeta();
+        if (meta instanceof Damageable damage) {
+            int max = damage.hasMaxDamage() ? damage.getMaxDamage() : stack.getType().getMaxDurability();
+            if (max > 0) {
+                data.addProperty("durability", Math.max(0, max - damage.getDamage()));
+                data.addProperty("max_durability", max);
+                data.addProperty("unbreakable", meta.isUnbreakable());
+            }
+        }
+        JsonObject enchants = new JsonObject();
+        stack.getEnchantments().forEach((key, level) -> enchants.addProperty(key.getKey().toString(), level));
+        data.add("enchantments", enchants);
+        gear.add(slot, data);
+    }
+
+    private static JsonObject condition(Player player) {
+        JsonObject status = new JsonObject();
+        status.addProperty("health", player.getHealth());
+        status.addProperty("absorption", player.getAbsorptionAmount());
+        status.addProperty("food", player.getFoodLevel());
+        status.addProperty("saturation", player.getSaturation());
+        status.addProperty("air_ticks", player.getRemainingAir());
+        status.addProperty("fire_ticks", Math.max(0, player.getFireTicks()));
+        status.addProperty("xp_level", player.getLevel());
+        JsonArray effects = new JsonArray();
+        for (PotionEffect effect : player.getActivePotionEffects()) {
+            JsonObject data = new JsonObject();
+            data.addProperty("type", effect.getType().getKey().toString());
+            data.addProperty("level", effect.getAmplifier() + 1);
+            data.addProperty("ticks", effect.isInfinite() ? -1 : effect.getDuration());
+            effects.add(data);
+        }
+        status.add("effects", effects);
+        return status;
+    }
+
+    private static JsonObject targetMob(Player player) {
+        Location eye = player.getEyeLocation();
+        if (!loaded(player.getWorld(), eye.getBlockX(), eye.getBlockZ(), 7)) return null;
+        JsonObject result = new JsonObject();
+        result.addProperty("found", false);
+        Entity target = player.getTargetEntity(6, false);
+        if (!(target instanceof LivingEntity mob) || mob instanceof Player || mob.isInvisible()
+                || !player.canSee(mob) || !player.hasLineOfSight(mob)) return result;
+        result.addProperty("found", true);
+        result.addProperty("type", mob.getType().name());
+        result.addProperty("health", mob.getHealth());
+        result.addProperty("distance", Math.round(player.getLocation().distance(mob.getLocation()) * 10) / 10.0);
+        return result;
+    }
+
+    static JsonObject capture(Player player, String scope) {
+        if (scope.equals("scene")) return capture(player);
+        JsonObject details = switch (scope) {
+            case "inventory" -> inventory(player);
+            case "equipment" -> equipment(player);
+            case "condition" -> condition(player);
+            case "target_mob" -> targetMob(player);
+            default -> null;
+        };
+        if (details == null) return null;
         JsonObject result = new JsonObject();
         result.addProperty("captured_at_ms", System.currentTimeMillis());
-        result.add("inventory", counts);
+        result.add(scope, details);
         return result;
     }
 
@@ -128,8 +213,7 @@ final class WorldObservation {
                             JsonObject result = new JsonObject();
                             result.add("id", query.get("id"));
                             if (eligible(player) && filter.test(player)) {
-                                if (scope.equals("inventory")) result.add("scene", inventory(player));
-                                else if (scope.equals("scene")) result.add("scene", capture(player));
+                                result.add("scene", capture(player, scope));
                             }
                             Request.sendPostRequest(base + "results", result.toString(), headers, 3000);
                         });
