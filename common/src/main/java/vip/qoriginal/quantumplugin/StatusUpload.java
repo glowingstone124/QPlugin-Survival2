@@ -21,6 +21,10 @@ public class StatusUpload implements Runnable {
     private final AtomicBoolean uploadInFlight = new AtomicBoolean(false);
     private static volatile Predicate<Player> playerFilter = player -> true;
 
+    public StatusUpload() {
+        WorldObservation.listen(player -> playerFilter.test(player));
+    }
+
     public static void setPlayerFilter(Predicate<Player> filter) {
         playerFilter = filter == null ? player -> true : filter;
     }

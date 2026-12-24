@@ -11,7 +11,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 
-import java.text.DecimalFormat;
 import java.util.*;
 
 import org.bukkit.event.Listener;
@@ -28,7 +27,6 @@ public class ChatSync implements Listener {
     private final static int SYSTEM_CODE = 2;
     private final static int QO_CODE = 1;
     private final static int QQ_CODE = 0;
-    DecimalFormat df = new DecimalFormat("#.##");
     private static Gson gson = new Gson();
     private static final long QQ_CACHE_TTL_MS = 10 * 60 * 1000L;
     private static final int MAX_SEEN_MESSAGES = 4096;
@@ -118,24 +116,21 @@ public class ChatSync implements Listener {
         }
 
         Bukkit.getScheduler().runTask(PluginContext.getPlugin(), () -> {
-            var loc = player.getLocation();
+            if (!WorldObservation.eligible(player)) return;
             String playerName = player.getName();
-            String coordinate = loc.getWorld().getName() + ",x:" + loc.getBlockX() +
-                    " y:" + loc.getBlockY() + " z:" + loc.getBlockZ();
-            String hp = df.format(player.getHealth());
             String requestId = UUID.randomUUID().toString();
-            Thread.startVirtualThread(() -> requestLlmAnswer(player, playerName, prompt, coordinate, hp, requestId));
+            Thread.startVirtualThread(() -> requestLlmAnswer(player, playerName, prompt, requestId));
         });
     }
 
     private void requestLlmAnswer(Player player, String playerName, String prompt,
-            String coordinate, String hp, String requestId) {
+            String requestId) {
         try {
             Request.Response response = Request.sendPostRequestWithStatus(
                     Config.INSTANCE.getAPI_ENDPOINT() + "/qo/asking/v1/chat/completions/minecraft?model=" + MinecraftLlmClient.MODEL,
                     MinecraftLlmClient.requestBody(prompt),
                     Optional.of(MinecraftLlmClient.requestHeaders(Config.INSTANCE.getAPI_SECRET(),
-                            playerName, coordinate, hp, requestId)),
+                            playerName, requestId)),
                     Config.INSTANCE.llmRequestTimeoutMillis()
             ).get(Config.INSTANCE.llmRequestTimeoutMillis() + 1000L, TimeUnit.MILLISECONDS);
             MinecraftLlmClient.Reply reply = MinecraftLlmClient.parseResponse(response);
@@ -144,10 +139,9 @@ public class ChatSync implements Listener {
             Bukkit.getScheduler().runTask(PluginContext.getPlugin(), () -> {
                 Component component = Component.text("<恋恋> " + clippedAnswer)
                         .color(TextColor.color(113, 159, 165));
-                for (Player onlinePlayer : Bukkit.getOnlinePlayers()) {
-                    onlinePlayer.sendMessage(component);
-                }
-                if (reply.chargedUnits() != null && player.isOnline()) {
+                if (!WorldObservation.eligible(player)) return;
+                player.sendMessage(component);
+                if (reply.chargedUnits() != null) {
                     player.sendMessage(Component.text("本次消耗 " + reply.chargedUnits() + " Units")
                             .color(TextColor.color(180, 180, 180)));
                 }

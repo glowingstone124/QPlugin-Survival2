@@ -30,12 +30,10 @@ public final class MinecraftLlmClient {
     }
 
     public static Map<String, String> requestHeaders(String secret, String playerName,
-            String coordinate, String hp, String requestId) {
+            String requestId) {
         return Map.of(
                 "Authorization", "Bearer " + secret,
                 "X-Minecraft-Name", playerName,
-                "X-Minecraft-Coordinate", coordinate,
-                "X-Minecraft-HP", hp,
                 "X-Request-ID", requestId
         );
     }

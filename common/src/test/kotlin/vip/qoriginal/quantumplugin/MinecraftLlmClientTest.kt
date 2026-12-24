@@ -14,8 +14,9 @@ class MinecraftLlmClientTest {
         assertEquals("fast", body["model"].asString)
         assertEquals("none", body["reasoning_effort"].asString)
         assertFalse(body["stream"].asBoolean)
-        val headers = MinecraftLlmClient.requestHeaders("test-token", "Steve", "world,x:1 y:2 z:3", "20", "request-1")
+        val headers = MinecraftLlmClient.requestHeaders("test-token", "Steve", "request-1")
         assertEquals("Bearer test-token", headers["Authorization"])
+        assertFalse("X-Minecraft-Coordinate" in headers || "X-Minecraft-HP" in headers)
         assertEquals("Steve", headers["X-Minecraft-Name"])
         assertEquals("request-1", headers["X-Request-ID"])
     }
