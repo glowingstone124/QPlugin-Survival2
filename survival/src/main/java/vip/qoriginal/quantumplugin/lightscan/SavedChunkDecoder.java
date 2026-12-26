@@ -2,12 +2,15 @@ package vip.qoriginal.quantumplugin.lightscan;
 
 import ca.spottedleaf.dataconverter.minecraft.MCDataConverter;
 import ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry;
+import ca.spottedleaf.dataconverter.types.Types;
+import ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
 import net.minecraft.util.SimpleBitStorage;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -36,7 +39,7 @@ final class SavedChunkDecoder {
         }
     }
 
-    private record PaletteKey(int version, CompoundTag data) { }
+    private record PaletteKey(int version, Tag data) { }
     private final Map<PaletteKey, LightScanCsv.State> cache = new HashMap<>();
 
     Result decode(CompoundTag tag, RegionChunkIndex.Position pos, String world, ScanBounds bounds,
@@ -47,10 +50,12 @@ final class SavedChunkDecoder {
         if (tag.getIntOr("xPos", Integer.MIN_VALUE) != pos.x() || tag.getIntOr("zPos", Integer.MIN_VALUE) != pos.z()) {
             throw new IllegalArgumentException("存档区块坐标不匹配: " + pos);
         }
-        String status = tag.getStringOr("Status", "");
+        String status = tag.getStringOr("status", tag.getStringOr("Status", ""));
         if (!status.equals("minecraft:full") && !status.equals("full")) return Result.skip("not_full");
-        int lightVersion = tag.getIntOr("starlight.light_version", -1);
-        if (!tag.contains("isLightOn") || lightVersion < 8 || lightVersion > 10) return Result.skip("unsupported_light");
+        int lightVersion = tag.getIntOr(SaveUtil.STARLIGHT_VERSION_TAG, -1);
+        if (!tag.contains("isLightOn") || lightVersion < 8 || lightVersion > SaveUtil.STARLIGHT_LIGHT_VERSION) {
+            return Result.skip("unsupported_light");
+        }
         int first = bounds.minY() >> 4;
         int count = (bounds.maxY() >> 4) - first + 1;
         byte[][] block = new byte[count][];
@@ -63,8 +68,8 @@ final class SavedChunkDecoder {
             int slot = section.getByte("Y").orElseThrow() - first;
             if (slot < 0 || slot >= count) continue;
             if (block[slot] != null) throw new IllegalArgumentException("重复的存档区段: " + pos);
-            block[slot] = layer(section, "BlockLight", "starlight.blocklight_state", ZERO);
-            sky[slot] = hasSky ? layer(section, "SkyLight", "starlight.skylight_state", FULL) : ZERO;
+            block[slot] = layer(section, "BlockLight", SaveUtil.BLOCKLIGHT_STATE_TAG, ZERO);
+            sky[slot] = hasSky ? layer(section, "SkyLight", SaveUtil.SKYLIGHT_STATE_TAG, FULL) : ZERO;
             sections[slot] = readSection(section.getCompoundOrEmpty("block_states"), version);
         }
         for (byte[] layer : block) {
@@ -112,7 +117,7 @@ final class SavedChunkDecoder {
         LightScanCsv.State[] palette = new LightScanCsv.State[size];
         boolean lit = false;
         for (int i = 0; i < size; i++) {
-            CompoundTag entry = entries.getCompound(i).orElseThrow();
+            Tag entry = entries.get(i);
             if (cache.size() >= 8192) cache.clear();
             palette[i] = cache.computeIfAbsent(new PaletteKey(version, entry), SavedChunkDecoder::readState);
             if (palette[i] != DARK) lit = true;
@@ -127,11 +132,14 @@ final class SavedChunkDecoder {
 
     private static LightScanCsv.State readState(PaletteKey key) {
         // Convert only copies of legacy palette entries. Never data-fix a shared NBT tree in place.
-        CompoundTag data = key.version == CURRENT ? key.data
-                : MCDataConverter.convertTag(MCTypeRegistry.BLOCK_STATE, key.data.copy(), key.version, CURRENT);
-        BlockState state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK, data);
+        Tag data = key.data;
+        if (key.version != CURRENT) {
+            Object converted = MCDataConverter.convert(MCTypeRegistry.BLOCK_STATE,
+                    Types.NBT.baseToGeneric(data.copy()), key.version, CURRENT);
+            data = Types.NBT.genericToBase(converted);
+        }
+        BlockState state = BlockState.CODEC.parse(NbtOps.INSTANCE, data).getOrThrow(IllegalArgumentException::new);
         String name = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-        if (!name.equals(data.getStringOr("Name", ""))) throw new IllegalArgumentException("无法识别存档方块状态");
         if (state.getLightEmission() == 0) return DARK;
         String material = name.substring(name.indexOf(':') + 1).toUpperCase(Locale.ROOT);
         return new LightScanCsv.State(material, BlockStateParser.serialize(state), state.getLightEmission(), 0, 0);

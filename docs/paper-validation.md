@@ -4,7 +4,7 @@
 
 ## 环境与范围
 
-- Paper **26.2 build 134**，与本项目 Paperweight 开发包一致；服务器完整插件为 `paper-modular-01` 构建。
+- Paper **26.2 build 134**，与当时的 Paperweight 开发包一致；服务器完整插件为 `paper-modular-01` 构建。
 - Amazon Corretto **25.0.1**，`-Xms1G -Xmx2G`；Apple M3 Max，14 核、36 GiB 内存，macOS arm64。
 - 独立超平坦世界，视距和模拟距离均为 2；游戏、RCON、QAPI 桩端口仅监听 `127.0.0.1`。
 - 加载完整生存服插件及 `QHotProbe` 测试工具；外部 QAPI 请求只进入本机桩服务。
@@ -182,3 +182,14 @@ kotlin scripts/paper-tools.main.kts module-split --server-dir build/paper-module
 ```
 
 这些 KTS 命令仅用于隔离 Paper 故障注入测试；生产更新继续由 main push → Orin KTS 自动触发。
+
+## 2026-12-26：Paper 26.4.1 build 90 迁移验证
+
+使用 Java 25 和本地发布包 `local-26.4.1-20261226-191855`，在 `build/port-26.4-runtime/` 下分别启动生存、创造和 Chambers 隔离服。三服均正常启动和关闭，生存和创造服的五个热更新模块均通过部署健康检查。
+
+- 假人传送后空手攻击牛，生命值从 10 降至 9；冷却恢复后再次造成完整伤害。对同一拉杆连续执行两次使用操作，分别确认其开启和关闭。
+- 高速矿车在直轨上跨格运行，逐刻检查时 X 坐标从 18.52 增至 24.08，速度保持约 5.56 格/刻。未做长时间载客测试。
+- LightScan 主世界单区块实时与存档扫描均识别出亮起的红石灯、萤石和海晶灯，排除熄灭的红石灯；下界存档扫描命中预设的海晶灯，未跳过区块。
+- Orin 在隔离目录中验证了新版 `config/paper-global.yml` 的更新目录优先级、旧版 `bukkit.yml` 回退、禁用更新和路径越界保护。
+
+QAPI 使用本地桩。Mojang 服务发现请求未成功，未验证真实客户端登录、跨服联机或生产环境。

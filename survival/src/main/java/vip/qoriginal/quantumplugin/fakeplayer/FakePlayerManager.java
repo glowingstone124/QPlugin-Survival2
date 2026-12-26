@@ -51,7 +51,7 @@ public final class FakePlayerManager {
     }
 
     public void start(Plugin plugin) {
-        actions.startTicker(plugin);
+        actions.startTicker(plugin, players.values());
     }
 
     public ServerPlayer spawn(String requestedName, Location location, PropertyMap skinProperties) {

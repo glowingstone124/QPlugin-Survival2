@@ -3,6 +3,7 @@ package vip.qoriginal.quantumplugin.lightscan
 import net.minecraft.SharedConstants
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.nbt.ListTag
+import net.minecraft.nbt.StringTag
 import net.minecraft.server.Bootstrap
 import java.io.StringWriter
 import java.util.concurrent.CancellationException
@@ -61,6 +62,41 @@ class SavedChunkDecoderTest {
     }
 
     @Test
+    fun `modern sections mix default block ids and explicit states without changing the saved tag`() {
+        val section = CompoundTag()
+        val tag = chunk(section).apply {
+            putInt("DataVersion", SharedConstants.getCurrentVersion().dataVersion().version())
+            remove("Status")
+            putString("status", "minecraft:full")
+            putInt("starlight.light_version", 11)
+        }
+        val palette = section.getCompoundOrEmpty("block_states").getListOrEmpty("palette")
+        palette[0] = StringTag.valueOf("minecraft:air")
+        palette[1] = StringTag.valueOf("minecraft:torch")
+        palette[2] = CompoundTag().apply {
+            putString("id", "minecraft:redstone_lamp")
+            put("properties", CompoundTag().apply { putString("lit", "true") })
+        }
+        val original = tag.copy()
+        val decoder = SavedChunkDecoder()
+        val result = decoder.decode(tag, pos, "world", bounds, true, { false }, { true })
+        assertNull(result.skipReason())
+        val csv = StringWriter()
+        val map = LightSourceMap.create(bounds, emptyList(), LightSourceMap.Filter.DEFAULT)
+        assertEquals(2L, result.prepared().commit(csv, null, map).sources())
+        assertEquals(
+            "\"world\",-2,-16,0,-1,0,\"TORCH\",\"minecraft:torch\",14,0,15,123\n" +
+                "\"world\",-1,-16,0,-1,0,\"REDSTONE_LAMP\",\"minecraft:redstone_lamp[lit=true]\",15,0,15,123\n",
+            csv.toString()
+        )
+        assertEquals(original, tag)
+        palette[1] = StringTag.valueOf("minecraft:unknown_block")
+        assertFailsWith<IllegalArgumentException> {
+            decoder.decode(tag, pos, "world", bounds, true, { false }, { true })
+        }
+    }
+
+    @Test
     fun `sky defaults respect dimension and starlight state and invalid layers are rejected`() {
         val section = CompoundTag()
         val tag = chunk(section)
@@ -103,6 +139,7 @@ class SavedChunkDecoderTest {
         assertEquals("not_full", reason(tag.copy().apply { putString("Status", "minecraft:noise") }))
         assertEquals("unsupported_data_version", reason(tag.copy().apply { putInt("DataVersion", Int.MAX_VALUE) }))
         assertEquals("unsupported_light", reason(tag.copy().apply { remove("isLightOn") }))
+        assertEquals("unsupported_light", reason(tag.copy().apply { putInt("starlight.light_version", 12) }))
         assertEquals("missing_section", reason(tag.copy().apply { remove("sections") }))
         assertFailsWith<IllegalArgumentException> { reason(tag.copy().apply { putInt("xPos", 1) }) }
     }

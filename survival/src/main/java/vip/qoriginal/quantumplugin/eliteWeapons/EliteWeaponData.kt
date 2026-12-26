@@ -58,16 +58,7 @@ class EliteWeaponData {
 		val EliteWeaponCache = mutableMapOf<String, MutableList<EliteWeapon>>()
 	}
 
-	fun checkIfWeaponHasEliteData(item: ItemStack): Boolean {
-		val meta = item.itemMeta
-			meta.persistentDataContainer.get(
-			NamespacedKey("qplugin", "uuid"),
-			PersistentDataType.STRING
-		)?.let {
-			return meta.persistentDataContainer.get(NamespacedKey("qplugin", "uuid"), PersistentDataType.STRING) != null
-		}
-		return false
-	}
+	fun checkIfWeaponHasEliteData(item: ItemStack): Boolean = getWeaponUuid(item) != null
 
 	fun getWeaponUuid(item: ItemStack): String? {
 		val meta = item.itemMeta ?: return null

@@ -462,11 +462,19 @@ fun pluginJar(directory: Path): Path {
     return matches.single()
 }
 
-fun updateDirectory(directory: Path): Path {
-    var name = "update"
-    for (line in Files.readAllLines(directory.resolve("bukkit.yml"))) {
-        if (line.trim().startsWith("update-folder:")) name = line.substringAfter(':').trim().trim('\'', '"')
+fun updateFolderName(directory: Path): String {
+    val configs = listOf(directory.resolve("config/paper-global.yml"), directory.resolve("bukkit.yml"))
+    require(configs.any { Files.isRegularFile(it) }) { "Missing Paper or Bukkit configuration" }
+    for (config in configs) {
+        if (!Files.isRegularFile(config)) continue
+        val setting = Files.readAllLines(config).firstOrNull { it.trimStart().startsWith("update-folder:") } ?: continue
+        return setting.substringAfter(':').substringBefore(" #").trim().trim('\'', '"')
     }
+    return "update"
+}
+
+fun updateDirectory(directory: Path): Path {
+    val name = updateFolderName(directory)
     require(name.isNotBlank()) { "Paper update folder is disabled" }
     val plugins = directory.resolve("plugins").toRealPath()
     val candidate = plugins.resolve(name).normalize().toAbsolutePath()

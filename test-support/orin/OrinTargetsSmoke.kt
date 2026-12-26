@@ -112,7 +112,13 @@ fun main(args: Array<String>) {
     val statusBackends = backends.keys.associateWith { role ->
         Files.createDirectories(base.resolve("status-$role/plugins")).also { plugins ->
             Files.writeString(plugins.parent.resolve("server.properties"), "server-port=${if (role == "survival") 45_001 else 45_002}\n")
-            Files.writeString(plugins.parent.resolve("bukkit.yml"), "settings:\n  update-folder: update\n")
+            val config = Files.createDirectories(plugins.parent.resolve("config"))
+            if (role == "survival") {
+                Files.writeString(config.resolve("paper-global.yml"), "misc:\n  update-folder: 'paper-update' # 26.4\n")
+            } else {
+                Files.writeString(config.resolve("paper-global.yml"), "misc: {}\n")
+                Files.writeString(plugins.parent.resolve("bukkit.yml"), "settings:\n  update-folder: legacy-update\n")
+            }
         }.parent
     }
     Files.writeString(statusDirectory.resolve("targets.properties"),
@@ -143,7 +149,11 @@ fun main(args: Array<String>) {
         manual("qplugin-deploy-survival")
         manual("qplugin-deploy-creative")
         manual("qplugin-status")
-        check(Files.readString(base.resolve("qplugin-status.json")).contains("status-survival"))
+        val report = gson.fromJson(Files.readString(base.resolve("qplugin-status.json")), JsonObject::class.java)
+        val reportedTargets = report.getAsJsonObject("targets")
+        check(reportedTargets.getAsJsonObject("survival").get("directory").asString == statusBackends.getValue("survival").toString())
+        check(reportedTargets.getAsJsonObject("survival").get("updateFolder").asString == "paper-update")
+        check(reportedTargets.getAsJsonObject("creative").get("updateFolder").asString == "legacy-update")
         for ((role, host) in backends) check(Files.readString(hotDirectories.getValue(role).resolve("confirmed.txt")) == host)
         val survivalBefore = Files.readString(hotDirectories.getValue("survival").resolve("confirmed.txt"))
         targets(hotDirectories.getValue("survival"))

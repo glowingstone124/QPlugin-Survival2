@@ -1,7 +1,7 @@
 name: QHotProbe
 version: '1.0'
 main: vip.qoriginal.validation.PaperProbe
-api-version: '26.1.2'
+api-version: '26.4'
 softdepend: [QuantumPlugin, QuantumPlugin-Creative]
 commands:
   qprobe:

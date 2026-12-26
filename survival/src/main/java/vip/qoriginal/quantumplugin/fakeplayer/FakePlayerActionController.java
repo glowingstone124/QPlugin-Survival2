@@ -26,6 +26,7 @@ import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
 
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.Map;
 import java.util.UUID;
@@ -56,11 +57,11 @@ final class FakePlayerActionController {
     private BukkitTask task;
     private int sequence;
 
-    void startTicker(Plugin plugin) {
+    void startTicker(Plugin plugin, Collection<ServerPlayer> players) {
         if (task != null) {
             return;
         }
-        task = plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, 1L, 1L);
+        task = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> tick(players), 1L, 1L);
     }
 
     Target configure(ServerPlayer player, Action action, Mode mode) {
@@ -98,7 +99,12 @@ final class FakePlayerActionController {
         }
     }
 
-    private void tick() {
+    private void tick(Collection<ServerPlayer> players) {
+        for (ServerPlayer player : players) {
+            if (player.isAlive() && player.connection.isAcceptingMessages()) {
+                player.connection.tick();
+            }
+        }
         controlledPlayers.values().removeIf(controlled -> {
             ServerPlayer player = controlled.player;
             if (player.isRemoved() || !player.isAlive()) {
@@ -164,18 +170,18 @@ final class FakePlayerActionController {
             abortBlockAttack(controlled);
             net.minecraft.world.entity.Entity handle = ((CraftEntity) entity).getHandle();
             player.connection.handleAttack(new ServerboundAttackPacket(handle.getId()));
-            player.swing(InteractionHand.MAIN_HAND);
+            player.getBukkitEntity().swingMainHand();
             return Target.ENTITY;
         }
 
         if (hit != null && hit.getHitBlock() != null && hit.getHitBlockFace() != null) {
             attackBlock(controlled, hit, continuous);
-            player.swing(InteractionHand.MAIN_HAND);
+            player.getBukkitEntity().swingMainHand();
             return Target.BLOCK;
         }
 
         abortBlockAttack(controlled);
-        player.swing(InteractionHand.MAIN_HAND);
+        player.getBukkitEntity().swingMainHand();
         player.resetLastActionTime();
         return Target.AIR;
     }
@@ -252,7 +258,6 @@ final class FakePlayerActionController {
                     blockHit,
                     nextSequence()
             );
-            packet.timestamp = System.currentTimeMillis();
             player.connection.handleUseItemOn(packet);
             controlled.useCooldown = USE_COOLDOWN_TICKS;
             return Target.BLOCK;
@@ -264,7 +269,6 @@ final class FakePlayerActionController {
                 player.getYRot(),
                 player.getXRot()
         );
-        packet.timestamp = System.currentTimeMillis();
         player.connection.handleUseItem(packet);
         controlled.useCooldown = USE_COOLDOWN_TICKS;
         return Target.AIR;

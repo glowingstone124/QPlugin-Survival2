@@ -1,6 +1,6 @@
 # QPlugin-Survival2
 
-Minecraft Paper server plugins for Quantum Original.
+Minecraft Paper server plugins for Quantum Original. Targets Paper 26.4.1 build 90 and Java 25.
 
 ## CI/CD and hot updates
 

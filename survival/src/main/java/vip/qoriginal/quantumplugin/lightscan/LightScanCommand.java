@@ -151,13 +151,7 @@ public final class LightScanCommand implements TabExecutor, Listener, AutoClosea
         if (!saved) {
             for (var chunk : world.getLoadedChunks()) loaded.add(new RegionChunkIndex.Position(chunk.getX(), chunk.getZ()));
         }
-        String dimension = switch (world.getEnvironment()) {
-            case NETHER -> "DIM-1";
-            case THE_END -> "DIM1";
-            default -> "";
-        };
-        Path worldFolder = world.getWorldFolder().toPath();
-        Job next = new Job(world, sender, bounds, loaded, worldFolder, dimension, includeLighting, filter,
+        Job next = new Job(world, sender, bounds, loaded, includeLighting, filter,
                 saved ? new SavedChunkReader(world) : null);
         job = next;
         worker.execute(() -> run(next));
@@ -183,10 +177,8 @@ public final class LightScanCommand implements TabExecutor, Listener, AutoClosea
                     + "-" + UUID.randomUUID().toString().substring(0, 8);
             current.output = Files.createDirectory(parent.resolve(name));
             writeMetadata(current, "running", null);
-            Path regions = current.worldFolder.resolve(current.dimension).resolve("region");
-            if (!Files.exists(regions)) regions = current.worldFolder.resolve("region");
             long discoveryStarted = System.nanoTime();
-            var chunks = RegionChunkIndex.discover(regions, current.loaded, current.bounds, () -> current.cancelled || closed);
+            var chunks = RegionChunkIndex.discover(current.regions, current.loaded, current.bounds, () -> current.cancelled || closed);
             current.discoveryNanos = System.nanoTime() - discoveryStarted;
             current.total = chunks.size();
             current.sourceMap = LightSourceMap.create(current.requestedBounds, chunks, current.filter);
@@ -635,8 +627,7 @@ public final class LightScanCommand implements TabExecutor, Listener, AutoClosea
         final ScanBounds requestedBounds;
         final ScanBounds bounds;
         final List<RegionChunkIndex.Position> loaded;
-        final Path worldFolder;
-        final String dimension;
+        final Path regions;
         final boolean includeLighting;
         final LightSourceMap.Filter filter;
         final SavedChunkReader saved;
@@ -671,7 +662,7 @@ public final class LightScanCommand implements TabExecutor, Listener, AutoClosea
         volatile String error;
 
         Job(World world, CommandSender sender, ScanBounds bounds, List<RegionChunkIndex.Position> loaded,
-            Path worldFolder, String dimension, boolean includeLighting, LightSourceMap.Filter filter, SavedChunkReader saved) {
+            boolean includeLighting, LightSourceMap.Filter filter, SavedChunkReader saved) {
             this.world = world;
             this.worldId = world.getUID();
             this.worldName = world.getName();
@@ -680,8 +671,7 @@ public final class LightScanCommand implements TabExecutor, Listener, AutoClosea
             this.bounds = bounds == null ? new ScanBounds(-30_000_000, world.getMinHeight(), -30_000_000,
                     30_000_000, world.getMaxHeight() - 1, 30_000_000) : bounds;
             this.loaded = loaded;
-            this.worldFolder = worldFolder;
-            this.dimension = dimension;
+            this.regions = world.getWorldPath().resolve("region");
             this.includeLighting = includeLighting;
             this.filter = filter;
             this.saved = saved;

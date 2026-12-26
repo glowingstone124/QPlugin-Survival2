@@ -13,7 +13,7 @@ import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
-/** Paper 26.2 adapter. Request the saved tag through the server's own read/write queue, never open live sectors. */
+/** Request the saved tag through the server's own read/write queue, never open live sectors. */
 final class SavedChunkReader {
     static final int WINDOW = 32;
     static final int THREADS = Math.clamp(Runtime.getRuntime().availableProcessors() - 1, 1, 4);

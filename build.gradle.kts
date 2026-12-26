@@ -10,7 +10,7 @@ plugins {
 	id("com.google.devtools.ksp") version "2.3.9" apply false
 	kotlin("jvm") version "2.3.21" apply false
 	id("com.gradleup.shadow") version "9.4.2" apply false
-	id("io.papermc.paperweight.userdev") version "2.0.0-SNAPSHOT" apply false
+	id("io.papermc.paperweight.userdev") version "2.0.0-beta.21" apply false
 }
 
 val qpluginVersion = "1.14.5.5.1"
@@ -53,6 +53,7 @@ val kotlinStdlibDependency = libs.org.jetbrains.kotlin.kotlin.stdlib
 val kotlinReflectDependency = libs.org.jetbrains.kotlin.kotlin.reflect
 val coroutinesDependency = libs.org.jetbrains.kotlinx.kotlinx.coroutines.core
 val paperApiDependency = libs.io.papermc.paper.paper.api
+val paperDevBundleDependency = libs.io.papermc.paper.dev.bundle
 
 configure(javaProjects) {
 	apply(plugin = "java-library")
@@ -164,7 +165,7 @@ project(":survival") {
 		"ksp"(project(":processor"))
 		"implementation"("io.github.classgraph:classgraph:4.8.181")
 		"testImplementation"(kotlin("test"))
-		"paperweightDevelopmentBundle"("io.papermc.paper:dev-bundle:26.2.build.+")
+		"paperweightDevelopmentBundle"(paperDevBundleDependency)
 	}
 }
 
@@ -180,7 +181,7 @@ project(":common") {
 
 	dependencies {
 		"implementation"(project(":hot-runtime"))
-		"paperweightDevelopmentBundle"("io.papermc.paper:dev-bundle:26.2.build.+")
+		"paperweightDevelopmentBundle"(paperDevBundleDependency)
 		"testImplementation"(kotlin("test"))
 	}
 }

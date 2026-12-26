@@ -25,12 +25,12 @@
 | 模式 | 候选和读取方式 | 适用场景 |
 | --- | --- | --- |
 | 默认 | `paper_snapshot`：已保存区块及任务开始时已加载区块的并集，异步加载并复制快照 | 需要包含尚未保存的改动 |
-| `--saved` | `moonrise_saved`：只枚举存档位置表，通过 Paper 26.2 的 Moonrise I/O 队列低优先级读取区块 NBT，不加载游戏区块，不重算光照 | 大范围光源分布和区块统计，可能看不到尚未保存的改动 |
+| `--saved` | `moonrise_saved`：只枚举存档位置表，通过 Paper 的 Moonrise I/O 队列低优先级读取区块 NBT，不加载游戏区块，不重算光照 | 大范围光源分布和区块统计，可能看不到尚未保存的改动 |
 | `--lighting` | 使用实时快照，额外写入逐方块 `lighting.csv.gz`，与 `--saved` 互斥 | 小范围分析空间亮度。384 格高度的完整区块有 98,304 行，5000×5000 范围最多约 96 亿行 |
 
 两种后端都只从目标维度的 `region/*.mca` 读取位置表来枚举已保存的区块，不自行读取活动存档的数据扇区，也不生成新地形。没有磁盘记录的区块不属于 `--saved` 的候选，不能把这些空白当作无光。区块逐个读取，**不是同一时刻的全世界快照**，开始枚举后新增的区块不保证包含。
 
-`--saved` 针对本项目的 Paper 26.2 内部接口和 Starlight 存档。只处理状态为 `full` 的区块，检查 `DataVersion`（3218 至当前服务器版本）、Starlight 光照版本（8–10）和请求高度内的区段。旧版只转换方块调色板条目的副本，不执行整区块升级，不写回世界。不支持或缺失时在 `metadata.json.skip_reasons` 记录 `unsupported_data_version`、`unsupported_light`、`missing_section`、`not_full` 或 `missing`，不会混入实时快照补齐。升级 Paper 后需重新验证此后端。
+`--saved` 针对 Paper 26.4.1 的内部接口和 Starlight 存档，维度目录由 `World.getWorldPath()` 提供。只处理状态为 `full` 的区块（`status` 或旧版 `Status`），检查 `DataVersion`（3218 至当前服务器版本）、Starlight 光照版本（8–11）和请求高度内的区段。新版调色板支持字符串方块 ID 和带属性的状态对象。旧版只转换方块调色板条目的副本，不执行整区块升级，不写回世界。不支持或缺失时在 `metadata.json.skip_reasons` 记录 `unsupported_data_version`、`unsupported_light`、`missing_section`、`not_full` 或 `missing`，不会混入实时快照补齐。升级 Paper 后需重新验证此后端。
 
 ## 光源与绘图口径
 

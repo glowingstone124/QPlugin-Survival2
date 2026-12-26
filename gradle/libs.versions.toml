@@ -3,14 +3,15 @@
 
 [versions]
 com-google-code-gson-gson = "2.13.2"
-io-papermc-paper-paper-api = "26.1.2.build.+"
+paper = "26.4.1.build.90-beta"
 org-jetbrains-kotlin-kotlin-reflect = "2.3.21"
 org-jetbrains-kotlin-kotlin-stdlib = "2.3.21"
 org-jetbrains-kotlinx-kotlinx-coroutines-core = "1.8.1"
 
 [libraries]
 com-google-code-gson-gson = { module = "com.google.code.gson:gson", version.ref = "com-google-code-gson-gson" }
-io-papermc-paper-paper-api = { module = "io.papermc.paper:paper-api", version.ref = "io-papermc-paper-paper-api" }
+io-papermc-paper-paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper" }
+io-papermc-paper-dev-bundle = { module = "io.papermc.paper:dev-bundle", version.ref = "paper" }
 org-jetbrains-kotlin-kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version.ref = "org-jetbrains-kotlin-kotlin-reflect" }
 org-jetbrains-kotlin-kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "org-jetbrains-kotlin-kotlin-stdlib" }
 org-jetbrains-kotlinx-kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "org-jetbrains-kotlinx-kotlinx-coroutines-core" }

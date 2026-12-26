@@ -10,7 +10,7 @@ import java.lang.reflect.Field;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Temporarily removes the 26.2 old-behavior speed cap from experimental minecarts. */
+/** Temporarily removes the old-behavior speed cap from experimental minecarts. */
 public final class ExperimentalMinecartSpeedBypass {
     private static final Field BEHAVIOR_FIELD = findBehaviorField();
     private static final ConcurrentHashMap<UUID, OldMinecartBehavior> ORIGINAL_BEHAVIORS = new ConcurrentHashMap<>();
@@ -34,7 +34,7 @@ public final class ExperimentalMinecartSpeedBypass {
             return;
         }
         if (BEHAVIOR_FIELD == null) {
-            warnOnce("无法找到 26.2 AbstractMinecart.behavior 字段，实验矿车速度补丁未安装", null);
+            warnOnce("无法找到 AbstractMinecart.behavior 字段，实验矿车速度补丁未安装", null);
             return;
         }
 
@@ -43,7 +43,7 @@ public final class ExperimentalMinecartSpeedBypass {
             BEHAVIOR_FIELD.set(handle, new UnlockedOldMinecartBehavior(handle));
         } catch (IllegalAccessException | RuntimeException exception) {
             ORIGINAL_BEHAVIORS.remove(minecart.getUniqueId(), oldBehavior);
-            warnOnce("无法替换 26.2 旧矿车行为，实验矿车速度补丁未安装", exception);
+            warnOnce("无法替换旧矿车行为，实验矿车速度补丁未安装", exception);
         }
     }
 
@@ -61,7 +61,7 @@ public final class ExperimentalMinecartSpeedBypass {
                     original != null ? original : new OldMinecartBehavior(craftMinecart.getHandle())
             );
         } catch (IllegalAccessException | RuntimeException exception) {
-            warnOnce("无法恢复 26.2 原版旧矿车行为", exception);
+            warnOnce("无法恢复原版旧矿车行为", exception);
         }
     }
 

@@ -1,7 +1,7 @@
 name: QuantumPlugin-Chambers
 version: '1.14.5.5.1'
 main: vip.qoriginal.quantumplugin.chambers.ChambersPlugin
-api-version: '26.1.2'
+api-version: '26.4'
 prefix: QP-Chambers
 authors: [ glowingstone124 ]
 description: Multi-chamber Minecraft registration tests for Quantum Original

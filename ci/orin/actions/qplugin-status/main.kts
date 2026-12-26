@@ -112,6 +112,17 @@ fun runCommand(arguments: List<String>, timeoutSeconds: Long): Pair<Int, String>
     return process.exitValue() to reader.get(5, TimeUnit.SECONDS)
 }
 
+fun updateFolderName(directory: Path): String {
+    val configs = listOf(directory.resolve("config/paper-global.yml"), directory.resolve("bukkit.yml"))
+    require(configs.any { Files.isRegularFile(it) }) { "Missing Paper or Bukkit configuration" }
+    for (config in configs) {
+        if (!Files.isRegularFile(config)) continue
+        val setting = Files.readAllLines(config).firstOrNull { it.trimStart().startsWith("update-folder:") } ?: continue
+        return setting.substringAfter(':').substringBefore(" #").trim().trim('\'', '"')
+    }
+    return "update"
+}
+
 val result = JsonObject()
 val targetJson = JsonObject()
 val processJson = JsonArray()
@@ -120,13 +131,9 @@ val mcsDirectories = linkedSetOf<String>()
 
 for ((role, directory) in targets) {
     val server = properties(directory.resolve("server.properties"))
-    var updateFolder = "update"
-    for (line in Files.readAllLines(directory.resolve("bukkit.yml"))) {
-        if (line.trim().startsWith("update-folder:")) updateFolder = line.substringAfter(':').trim().trim('\'', '"')
-    }
     val item = JsonObject().apply {
         addProperty("directory", directory.toString())
-        addProperty("updateFolder", updateFolder)
+        addProperty("updateFolder", updateFolderName(directory))
         addProperty("configuredPort", server["server-port"]?.toIntOrNull() ?: 25_565)
         add("jars", JsonArray().also { jars ->
             Files.list(directory.resolve("plugins")).use { files ->

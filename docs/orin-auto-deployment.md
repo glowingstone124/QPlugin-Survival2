@@ -25,6 +25,11 @@ Paper update-folder 暂存完整 JAR、正常保存退出，再启动该后端�
 创造服确认失败时停止流水线，生存服不会继续更新。模块激活失败由宿主事务回滚。
 两个后端依次确认，不构成跨服务器原子事务；生存服失败时创造服可能已更新，应分别查看状态。
 
+迁移到 Paper 26.4.1 前，先按下节重新安装 Orin action。部署和状态检查优先读取
+`config/paper-global.yml` 的 `misc.update-folder`，没有此项时兼容旧 `bukkit.yml` 的
+`settings.update-folder`。显式空值表示禁用，不能暂存宿主。此次涉及 NMS，必须在匹配的
+Paper 版本上重启后端，不能仅用 `/qhot apply` 升级。
+
 ## 一次性安装与维护
 
 生产 Orin：SSH `glowingstone@10.10.0.1:66`，工作目录 `/opt/server/orin`，MCSManager 管理。

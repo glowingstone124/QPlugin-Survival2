@@ -21,7 +21,7 @@ import net.minecraft.world.phys.Vec3;
 import java.lang.reflect.Field;
 
 /**
- * Minecraft 26.2's old minecart behavior with its internal 2 block/tick cap removed.
+ * Minecraft 26.4's old minecart behavior with its internal 2 block/tick cap removed.
  *
  * <p>The server still uses the old minecart network protocol. Bukkit's maxSpeed is
  * retained as the final movement limit, so this does not require the experimental
@@ -93,10 +93,11 @@ final class UnlockedOldMinecartBehavior extends OldMinecartBehavior {
             zDirection = -zDirection;
         }
 
-        // 26.2 OldMinecartBehavior uses Math.min(2.0, horizontalDistance()) here.
+        // OldMinecartBehavior uses Math.min(2.0, horizontalDistance()) here.
         // maxSpeed is applied below, so the extra hard cap is both redundant and
         // the cause of the exact 108 km/h passenger limit.
-        double speed = movement.horizontalDistance();
+        double maxSpeed = getMaxSpeed(level);
+        double speed = Math.min(maxSpeed, movement.horizontalDistance());
         movement = new Vec3(speed * xDirection / directionLength, movement.y, speed * zDirection / directionLength);
         setDeltaMovement(movement);
 
@@ -143,15 +144,14 @@ final class UnlockedOldMinecartBehavior extends OldMinecartBehavior {
         z = z0 + zDirection * progress;
         setPos(x, y, z);
 
-        double maxSpeed = getMaxSpeed(level);
         movement = getDeltaMovement();
         // The old behavior also multiplies passenger carts by 0.75 here. That
         // would turn a configured 400 km/h limit into 300 km/h after removing
         // the first cap, so maxSpeed is the sole limit in this patched behavior.
         minecart.move(MoverType.SELF, new Vec3(
-                Mth.clamp(movement.x, -maxSpeed, maxSpeed),
+                Math.clamp(movement.x, -maxSpeed, maxSpeed),
                 0.0D,
-                Mth.clamp(movement.z, -maxSpeed, maxSpeed)
+                Math.clamp(movement.z, -maxSpeed, maxSpeed)
         ));
 
         if (exit0.getY() != 0
@@ -178,16 +178,12 @@ final class UnlockedOldMinecartBehavior extends OldMinecartBehavior {
             setPos(minecart.getX(), newPos.y, minecart.getZ());
         }
 
-        int newBlockX = Mth.floor(minecart.getX());
-        int newBlockZ = Mth.floor(minecart.getZ());
-        if (newBlockX != pos.getX() || newBlockZ != pos.getZ()) {
+        int crossedX = Mth.floor(minecart.getX()) - pos.getX();
+        int crossedZ = Mth.floor(minecart.getZ()) - pos.getZ();
+        if (crossedX != 0 || crossedZ != 0) {
             Vec3 currentMovement = getDeltaMovement();
-            double currentSpeed = currentMovement.horizontalDistance();
-            setDeltaMovement(
-                    currentSpeed * (newBlockX - pos.getX()),
-                    currentMovement.y,
-                    currentSpeed * (newBlockZ - pos.getZ())
-            );
+            double scale = currentMovement.horizontalDistance() / Math.hypot(crossedX, crossedZ);
+            setDeltaMovement(scale * crossedX, currentMovement.y, scale * crossedZ);
         }
 
         if (poweredRail) {
