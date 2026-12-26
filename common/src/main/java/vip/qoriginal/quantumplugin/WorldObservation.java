@@ -5,8 +5,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Server;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.LivingEntity;
 
@@ -64,17 +66,38 @@ final class WorldObservation {
         data.add("nearby_mobs", nearby);
         Block target = player.getTargetBlockExact(6);
         if (target != null) {
-            data.addProperty("target_state", target.getBlockData().getAsString());
-            data.addProperty("target_light", target.getLightLevel());
-            data.addProperty("target_sky_light", target.getLightFromSky());
-            data.addProperty("target_block_light", target.getLightFromBlocks());
-            // Checking incoming power can touch an adjacent chunk at the end of the ray.
-            if (loaded(target.getWorld(), target.getX(), target.getZ(), 1)) data.addProperty("target_power", target.getBlockPower());
+            describeBlock(data, target);
             data.addProperty("target_x", target.getX());
             data.addProperty("target_y", target.getY());
             data.addProperty("target_z", target.getZ());
         }
         return data;
+    }
+
+    private static BlockData describeBlock(JsonObject data, Block target) {
+        BlockData state = target.getBlockData();
+        data.addProperty("target_state", state.getAsString());
+        data.addProperty("target_light", target.getLightLevel());
+        data.addProperty("target_sky_light", target.getLightFromSky());
+        data.addProperty("target_block_light", target.getLightFromBlocks());
+        if (loaded(target.getWorld(), target.getX(), target.getZ(), 1)) data.addProperty("target_power", target.getBlockPower());
+        return state;
+    }
+
+    private static JsonObject targetBlock(Player player) {
+        Location eye = player.getEyeLocation();
+        if (!loaded(player.getWorld(), eye.getBlockX(), eye.getBlockZ(), 6)) return null;
+        Block target = player.getTargetBlockExact(6);
+        JsonObject result = new JsonObject();
+        result.addProperty("found", target != null);
+        if (target != null) {
+            BlockData state = describeBlock(result, target);
+            ItemStack held = player.getInventory().getItemInMainHand();
+            result.addProperty("main_hand", held.getType().name());
+            result.addProperty("requires_correct_tool", state.requiresCorrectToolForDrops());
+            result.addProperty("preferred_tool", state.isPreferredTool(held));
+        }
+        return result;
     }
 
     private static boolean loaded(org.bukkit.World world, int x, int z, int radius) {
@@ -95,6 +118,38 @@ final class WorldObservation {
             counts.addProperty(material, previous + stack.getAmount());
         }
         return counts;
+    }
+
+    private static JsonObject hotbar(Player player) {
+        PlayerInventory inventory = player.getInventory();
+        JsonObject result = new JsonObject();
+        result.addProperty("selected", inventory.getHeldItemSlot() + 1);
+        JsonArray slots = new JsonArray();
+        for (int index = 0; index < 9; index++) {
+            ItemStack stack = inventory.getItem(index);
+            if (stack == null || stack.isEmpty()) continue;
+            JsonObject item = new JsonObject();
+            item.addProperty("slot", index + 1);
+            item.addProperty("type", stack.getType().name());
+            item.addProperty("count", stack.getAmount());
+            slots.add(item);
+        }
+        result.add("slots", slots);
+        return result;
+    }
+
+    private static JsonObject connection(Player player) {
+        Server server = player.getServer();
+        JsonObject result = new JsonObject();
+        result.addProperty("ping_ms", player.getPing());
+        result.addProperty("client_view_chunks", player.getClientViewDistance());
+        result.addProperty("view_chunks", player.getViewDistance());
+        result.addProperty("simulation_chunks", player.getSimulationDistance());
+        double mspt = server.getAverageTickTime();
+        double[] tps = server.getTPS();
+        if (Double.isFinite(mspt) && mspt > 0) result.addProperty("mspt", mspt);
+        if (tps.length > 0 && Double.isFinite(tps[0]) && tps[0] > 0) result.addProperty("tps_1m", tps[0]);
+        return result;
     }
 
     private static JsonObject equipment(Player player) {
@@ -168,9 +223,12 @@ final class WorldObservation {
         if (scope.equals("scene")) return capture(player);
         JsonObject details = switch (scope) {
             case "inventory" -> inventory(player);
+            case "hotbar" -> hotbar(player);
+            case "connection" -> connection(player);
             case "equipment" -> equipment(player);
             case "condition" -> condition(player);
             case "target_mob" -> targetMob(player);
+            case "target_block" -> targetBlock(player);
             default -> null;
         };
         if (details == null) return null;
